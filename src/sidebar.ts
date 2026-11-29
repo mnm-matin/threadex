@@ -430,7 +430,7 @@ function editor(row: Row) {
       draw()
     })
   cancel.type = 'button'
-  const submit = el('button', '', draft.mode === 'child' ? 'Start child' : 'Save')
+  const submit = el('button', '', draft.mode === 'child' ? 'Start subthread' : 'Save')
   submit.type = 'submit'
   actions.append(cancel, submit)
   form.append(actions)

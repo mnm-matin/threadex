@@ -2,7 +2,18 @@
 
 **Every agent conversation you have, sorted by project, in Orca's sidebar.**
 
-<p align="center"><img src="docs/screenshot.png" width="340" alt="Threadex in Orca's right sidebar with demo projects: pinned threads, a Client work section, a running thread with two subthreads, and conversations from Claude Code, Codex, OpenCode, Antigravity and Grok."></p>
+<table>
+<tr>
+<td><img src="docs/overview.png" width="260" alt="Demo projects in the Threadex sidebar: pinned threads, a Client work section, and conversations from Claude Code, Codex, OpenCode, Antigravity and Grok with their status."></td>
+<td><img src="docs/organize.png" width="260" alt="The sidebar options menu open on Organize sidebar: by project, folder, connection, Recents, workspace or agent."></td>
+<td><img src="docs/subthreads.png" width="260" alt="A running thread with subthreads under it, one suggested by an agent with a Start button, and a new subthread being named with a task brief."></td>
+</tr>
+<tr>
+<td align="center">Every agent's conversations, by project</td>
+<td align="center">Group, sort and filter your way</td>
+<td align="center">Subthreads, started by you or your agent</td>
+</tr>
+</table>
 
 If you work with more than one coding agent, your conversations end up scattered: some in Codex, some in Claude Code, some open as Orca chats, most buried in history files. Threadex puts all of them in one list, grouped under the project they belong to, the way the Codex and Claude desktop apps show their own threads. Click any conversation, old or running, and it opens as an Orca chat in the right place.
 
@@ -138,7 +149,7 @@ The browser tests need `typescript` and `playwright-core` resolvable by Node and
 | `src/open-chat.ts` | Opens, resumes and selects native chats |
 | `src/library.ts`, `src/command.ts` | Subthreads, pins and preferences; the `threadex` command |
 | `src/cli.ts` | Runs the Orca CLI |
-| `tools/readme-screenshot.cjs` | Renders `docs/screenshot.png` from made-up demo data |
+| `tools/readme-screenshot.cjs` | Renders the README screenshots in `docs/` from made-up demo data |
 | `companion/` | The `threadex` command's launcher (`threadex-cli`, run with Orca's executable in Node mode) and the skill |
 
 [ORCA-SYNC.md](ORCA-SYNC.md) lists what Threadex copies from Orca and the Orca internals it calls, for updating after an Orca release.

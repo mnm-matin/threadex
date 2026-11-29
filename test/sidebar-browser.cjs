@@ -186,7 +186,7 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await menu('New subthread').click()
     await page.getByRole('textbox', { name: 'Subthread title' }).fill('New thread')
     await page.getByRole('textbox', { name: 'Task brief' }).fill('Review the tests.')
-    await btn('Start child').click()
+    await btn('Start subthread').click()
     await btn('Actions for Parent chat').click()
     await menu('Archive').click()
     await btn('Parent chat').waitFor({ state: 'hidden' })
