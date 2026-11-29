@@ -1,0 +1,296 @@
+:root {
+  color-scheme: light dark;
+  --fg: var(--orca-foreground, CanvasText);
+  --muted: var(--orca-muted-foreground, GrayText);
+  --hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --border: var(--orca-border, ButtonBorder);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  padding: 4px 6px 8px;
+  font:
+    13px/1.35 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--fg);
+  background: var(--orca-background, Canvas);
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button:hover:not(:disabled),
+button:focus-visible,
+.menu-item:focus {
+  background: var(--hover);
+}
+:focus-visible {
+  outline: 1px solid var(--orca-ring, Highlight);
+  outline-offset: -1px;
+}
+body.busy,
+body.busy button {
+  cursor: progress;
+}
+[hidden] {
+  display: none !important;
+}
+header,
+.line,
+#searchbox,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+header {
+  height: 29px;
+  padding: 0 2px 0 5px;
+}
+header strong {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+}
+header button,
+.icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+svg:not(.agent-mark *) {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.line {
+  min-height: 26px;
+  padding-left: calc(3px + min(var(--depth, 0), 7) * 10px);
+  border-radius: 6px;
+}
+.thread {
+  position: relative;
+  --title-inset: calc(14px + min(var(--depth, 0), 7) * 12px);
+  padding-left: var(--title-inset);
+}
+.thread .disclosure {
+  position: absolute;
+  left: calc(var(--title-inset) - 16px);
+  width: 16px;
+  padding: 1px;
+}
+.line:hover,
+.line:focus-within,
+.line.current,
+.line.menu-open {
+  background: var(--hover);
+}
+.line > button.name:hover,
+.line > button.name:focus-visible {
+  background: transparent;
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+  padding: 4px 2px;
+}
+.name span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.name svg:not(.agent-mark *) {
+  flex: none;
+  color: var(--muted);
+}
+.group {
+  margin-top: 7px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.group:first-child {
+  margin-top: 1px;
+}
+.icon.more,
+.group .add {
+  opacity: 0;
+}
+.line:hover .icon,
+.line:focus-within .icon,
+.line.menu-open .icon {
+  opacity: 1;
+}
+@media (hover: none) {
+  .icon.more,
+  .group .add {
+    opacity: 1;
+  }
+}
+.meta,
+.more-rows,
+#status,
+.brief {
+  font-size: 12px;
+  color: var(--muted);
+}
+.meta {
+  white-space: nowrap;
+}
+.dot {
+  border-radius: 50%;
+  width: 5px;
+  height: 5px;
+  background: var(--orca-primary, var(--fg));
+  flex: none;
+}
+.indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--muted);
+}
+.indicator svg {
+  width: 13px;
+  height: 13px;
+}
+.indicator.working svg {
+  animation: thread-working 1s linear infinite;
+}
+.indicator.attention { color: var(--orca-warning, var(--fg)); }
+@keyframes thread-working { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .indicator.working svg { animation: none; }
+}
+.more-rows {
+  text-align: left;
+  padding: 5px 8px 5px 21px;
+}
+#status:not(:empty) {
+  padding: 4px 5px;
+}
+#searchbox,
+.editor {
+  margin: 4px 2px;
+}
+input,
+textarea {
+  width: 100%;
+  min-width: 0;
+  background: var(--orca-background, Canvas);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 7px;
+}
+textarea {
+  resize: vertical;
+  display: block;
+  margin: 4px 0;
+}
+.actions {
+  justify-content: flex-end;
+}
+.actions button,
+.start {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.brief {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 3px 10px 7px 20px;
+}
+#menu {
+  z-index: 10;
+  position: fixed;
+  min-width: min(185px, 95vw);
+  max-width: calc(100vw - 8px);
+  overflow: auto;
+  max-height: calc(100vh - 8px);
+  padding: 4px;
+  background: var(--orca-popover, var(--orca-background, Canvas));
+  box-shadow: 0 6px 22px #0003;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 27px;
+  padding: 4px 7px;
+  text-align: left;
+}
+.menu-item span:first-child,
+.menu-item .agent-mark + span {
+  flex: 1;
+}
+.menu-item span.agent-mark {
+  flex: none;
+}
+.menu-item .mark {
+  color: var(--muted);
+}
+hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 3px 2px;
+}
+.line.blocked > button.name {
+  opacity: 0.55;
+}
+.line[draggable='true'] {
+  cursor: grab;
+}
+.line.dragging {
+  opacity: 0.4;
+}
+.line.drop-before {
+  box-shadow: inset 0 2px 0 var(--orca-primary, Highlight);
+}
+.line.drop-after {
+  box-shadow: inset 0 -2px 0 var(--orca-primary, Highlight);
+}
+.agent-mark {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+}
+/* Agent marks are Orca's own SVGs: they keep their own size, fill and colour (currentColor is the row text). */
+.agent-mark svg {
+  color: inherit;
+}

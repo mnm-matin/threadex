@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Create linked native chats and share their metadata with Project Threads."""
+import argparse
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import uuid
+
+sys.dont_write_bytecode = True
+from open_chat import create_chat, selector
+from orca_runtime import call, open_library
+
+
+def ref_key(*parts):
+    return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+
+
+def connect():
+    db = open_library()
+    db.execute("CREATE TABLE IF NOT EXISTS children (id TEXT PRIMARY KEY, record TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS pinned_threads (key TEXT PRIMARY KEY, record TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS child_tasks (id TEXT PRIMARY KEY, link TEXT NOT NULL, prompt TEXT NOT NULL, operation TEXT NOT NULL, phase TEXT NOT NULL)")
+    return db
+
+
+# The agy CLI is Orca's antigravity agent.
+AGENT_ALIASES = dict(agy="antigravity", gemini="antigravity")
+
+
+class OrcaError(ValueError):
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
+def orca(*args):
+    # Orca sets ORCA_CLI_COMMAND in the chats and terminals it starts.
+    executable = (os.environ.get("ORCA_CLI_COMMAND") or shutil.which("orca-ide") or shutil.which("orca")
+                  or "/Applications/Orca.app/Contents/Resources/bin/orca")
+    call = subprocess.run([executable, *args, "--json"], capture_output=True, text=True, timeout=45)
+    reply = json.loads(call.stdout)
+    if not reply.get("ok"):
+        error = reply.get("error", {})
+        operation = (error.get("data") or {}).get("operationId")
+        detail = (" Orca launch operation: " + operation) if operation else ""
+        raise OrcaError(error.get("message", "Orca declined this action.") + detail, error.get("code"))
+    return reply["result"]
+
+
+def current_parent(sid):
+    if not sid:
+        raise ValueError("Run inside an Orca native chat or supply --parent SESSION_ID.")
+    sid = sid.removeprefix("orca_session_id:")
+    places = orca("agent", "show", "orca_session_id:" + sid)["places"]
+    chats = [p for p in places if p["kind"] == "chat"]
+    if len(chats) != 1:
+        raise ValueError("Orca could not identify one open parent chat.")
+    p = chats[0]
+    return dict(ref=ref_key(p["hostId"], p["worktreeId"], "chat", sid), title=p.get("title") or p["agent"],
+                workspace=p["worktreeId"], host=p["hostId"], agent=p["agent"], native=True, nativeId=sid,
+                **({"session": os.environ["CODEX_THREAD_ID"]} if p["agent"] == "codex" and
+                   sid == os.environ.get("ORCA_AGENT_SESSION_ID") and os.environ.get("CODEX_THREAD_ID") else {}))
+
+
+def stage_child(db, args):
+    parent = json.loads(args.parent_record) if args.parent_record else current_parent(args.parent or os.environ.get("ORCA_AGENT_SESSION_ID"))
+    title = args.title.strip()
+    prompt = (args.prompt or "").strip()
+    if not title or len(title) > 160:
+        raise ValueError("Choose a child thread title between 1 and 160 characters.")
+    if args.cmd == "suggest" and not prompt:
+        raise ValueError("Give the suggested task a brief.")
+    blocks = json.dumps([dict(type="text", text=prompt)], ensure_ascii=False, separators=(",", ":"))
+    if len(blocks.encode()) > 256 * 1024:
+        raise ValueError("This brief exceeds Orca’s message size limit.")
+    if parent["host"] != "local" or not parent.get("workspace"):
+        raise ValueError("Choose a thread in a local Orca workspace.")
+    sid = str(uuid.uuid4())
+    child = dict(ref=ref_key(parent["host"], parent["workspace"], "chat", sid), nativeId=sid,
+                 title=title, native=True, agent=AGENT_ALIASES.get(args.agent, args.agent) or parent["agent"],
+                 workspace=parent["workspace"], host=parent["host"])
+    if args.model:
+        child["model"] = args.model
+    now = int(time.time() * 1000)
+    link = dict(parent=parent, child=child, created=now)
+    with db:
+        db.execute("INSERT INTO child_tasks VALUES (?, ?, ?, ?, 'suggested')",
+                   (sid, json.dumps(link), prompt, ""))
+    return sid
+
+
+def start_child(db, sid):
+    row = db.execute("SELECT link, prompt, phase FROM child_tasks WHERE id=?", (sid,)).fetchone()
+    if not row:
+        existing = db.execute("SELECT 1 FROM children WHERE json_extract(record, '$.child.nativeId')=?", (sid,)).fetchone()
+        if existing:
+            return dict(sessionId=sid, notice="")
+        raise ValueError("This suggested task is no longer available.")
+    record, prompt, phase = row
+    child = json.loads(record)["child"]
+    fields = dict(worktree=selector(child["workspace"]), agent=child["agent"])
+    if phase == "suggested" and not call("agentSession.createSupport", fields).get("supported"):
+        raise ValueError(f'Orca cannot start a native {child["agent"]} chat in this workspace.')
+    with db:
+        # Suggestions can wait for weeks. Start Orca's replay window at the first launch.
+        operation = f"{int(time.time() * 1000)}-{uuid.uuid4().hex}"
+        db.execute("UPDATE child_tasks SET phase='starting', operation=CASE WHEN phase='suggested' THEN ? ELSE operation END WHERE id=?",
+                   (operation, sid))
+        attempt = db.execute("SELECT operation FROM child_tasks WHERE id=?", (sid,)).fetchone()
+    if not attempt:
+        return start_child(db, sid)
+    if child.get("model"):
+        fields["options"] = {"model": child["model"]}
+        fields["optionsMode"] = "replace-model-selection"
+    if prompt:
+        fields["firstMessage"] = dict(clientMessageId=sid, body=dict(kind="message", role="user",
+                                      blocks=[dict(type="text", text=prompt)]))
+    # The host records the same chat, first message and operation ID across retries.
+    create_chat(sid, fields, call, attempt[0])
+    with db:
+        db.execute("INSERT OR REPLACE INTO children VALUES (?, ?)", (child["ref"], record))
+        db.execute("DELETE FROM child_tasks WHERE id=?", (sid,))
+    notice = ""
+    try:
+        orca("chat", "rename", "--session", sid, "--name", child["title"])
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        notice = f"Child started. Orca could not rename its tab. {error}"
+    return dict(sessionId=sid, notice=notice)
+
+
+def new_child(db, args):
+    sid = stage_child(db, args)
+    if args.cmd == "suggest":
+        return dict(taskId=sid, notice="")
+    try:
+        return start_child(db, sid)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        return dict(taskId=sid, notice=f"Check the nested task before retrying. {error}")
+
+
+def dismiss_child(db, sid):
+    row = db.execute("SELECT link, phase FROM child_tasks WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise ValueError("This task has already been started or dismissed.")
+    record, phase = row
+    if phase == "starting":
+        # A refused launch replays the same refusal on retry. Keep a chat that Orca did create.
+        child = json.loads(record)["child"]
+        try:
+            orca("agent", "show", "orca_session_id:" + sid)
+        except OrcaError as error:
+            if error.code != "agent_unknown":
+                raise
+            # Empty native chats can appear in the tab inventory before the agent inventory.
+            tabs = call("session.tabs.list", dict(worktree=selector(child["workspace"])))["tabs"]
+            exists = any(t.get("type") == "agent-session" and t.get("sessionId") == sid for t in tabs)
+        else:
+            exists = True
+        if exists:
+            with db:
+                db.execute("INSERT OR REPLACE INTO children VALUES (?, ?)", (child["ref"], record))
+                db.execute("DELETE FROM child_tasks WHERE id=?", (sid,))
+            return dict(notice="This child chat had already started. It stays under its parent.")
+    with db:
+        if not db.execute("DELETE FROM child_tasks WHERE id=? AND phase=?", (sid, phase)).rowcount:
+            raise ValueError("This task has already been started or dismissed.")
+    return dict(notice="")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name, help_text in (("new", "Start a native child chat"), ("suggest", "Offer a task under this chat for the user to start")):
+        create = commands.add_parser(name, help=help_text)
+        create.add_argument("--title", required=True)
+        create.add_argument("--agent", help="Orca chat agent for this child (default: parent's agent)")
+        create.add_argument("--model", help="Exact model ID for the child agent")
+        create.add_argument("--prompt", required=name == "suggest")
+        create.add_argument("--parent", help="Orca native session ID (default: this chat)")
+        create.add_argument("--parent-record", help=argparse.SUPPRESS)
+    for name in ("start", "dismiss", "brief"):
+        commands.add_parser(name).add_argument("id", help="Suggested task ID")
+    commands.add_parser("state", help=argparse.SUPPRESS)
+    pref = commands.add_parser("set", help=argparse.SUPPRESS)
+    pref.add_argument("key")
+    pref.add_argument("value")
+    pref.add_argument("--record")
+    args = parser.parse_args()
+    db = connect()
+    try:
+        if args.cmd in ("new", "suggest"):
+            result = new_child(db, args)
+        elif args.cmd == "start":
+            result = start_child(db, args.id)
+        elif args.cmd == "dismiss":
+            result = dismiss_child(db, args.id)
+        elif args.cmd == "brief":
+            row = db.execute("SELECT prompt FROM child_tasks WHERE id=?", (args.id,)).fetchone()
+            if not row:
+                raise ValueError("This suggested task is no longer available.")
+            result = dict(brief=row[0])
+        elif args.cmd == "set":
+            with db:
+                value = json.loads(args.value)
+                db.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?)", (args.key, json.dumps(value)))
+                if args.key.startswith("pin:"):
+                    if value and args.record:
+                        db.execute("INSERT OR REPLACE INTO pinned_threads VALUES (?, ?)", (args.key, args.record))
+                    elif not value:
+                        db.execute("DELETE FROM pinned_threads WHERE key = ?", (args.key,))
+            result = {}
+        else:
+            db.execute("BEGIN")
+            links = [json.loads(r[0]) for r in db.execute("SELECT record FROM children ORDER BY rowid")]
+            links.extend(dict(json.loads(record), phase=phase) for record, phase in
+                         db.execute("SELECT link,phase FROM child_tasks ORDER BY rowid"))
+            result = dict(links=links,
+                          pinned=[json.loads(row[0]) for row in db.execute("SELECT record FROM pinned_threads")],
+                          prefs={k: json.loads(v) for k, v in db.execute("SELECT key,value FROM preferences")})
+        print(json.dumps(result))
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as error:
+        sys.exit(str(error))

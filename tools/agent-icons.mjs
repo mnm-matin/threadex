@@ -1,0 +1,88 @@
+// Regenerates src/agent-icons.ts from the installed Orca app, so agent marks match Sessions & History exactly.
+// It runs Orca's own icon components (the `AgentIcon` branches) against a tiny JSX shim and serialises their SVG,
+// and copies the image icons Orca uses for the other agents.
+//   node tools/agent-icons.mjs [/Applications/Orca.app]
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const app = process.argv[2] || '/Applications/Orca.app'
+const assets = join(app, 'Contents/Resources/app.asar.unpacked/out/renderer/assets')
+const files = readdirSync(assets)
+const read = name => readFileSync(join(assets, name), 'utf8')
+const find = test => {
+  const name = files.find(f => f.endsWith('.js') && test(read(f)))
+  if (!name) throw new Error('Orca changed its icon code; update tools/agent-icons.mjs.')
+  return read(name)
+}
+
+// The module that picks an agent's icon: its `agent === 'codex'` branch and its map of image icons.
+const picker = find(s => /if\(n===`codex`\)\{let e;return/.test(s) && /_n=\{grok:/.test(s))
+const catalogName = files.find(f => /^agent-catalog-.*\.js$/.test(f))
+const catalog = read(catalogName)
+
+// Orca's AgentIcon: agent -> imported component name, in the order it checks them.
+const body = picker.slice(picker.search(/function \w+\(e\)\{let t=\(0,\w+\.c\)\(\d+\),\{agent:n,size:r,className:i\}/))
+const branches = [...body.slice(0, body.indexOf('let o;')).matchAll(/if\(((?:n===`[^`]+`(?:\|\|)?)+)\)\{let e;return[^]*?jsx\)\((\w+),/g)]
+  .map(([, test, component]) => ({ agents: [...test.matchAll(/`([^`]+)`/g)].map(m => m[1]), component }))
+const imports = Object.fromEntries([...picker.matchAll(/import\{([^}]*)\}from"\.\/(agent-catalog-[^"]+)"/g)]
+  .flatMap(([, list]) => list.split(',').map(x => x.split(' as ')).map(([from, as]) => [as ?? from, from])))
+const exported = Object.fromEntries(catalog.match(/export\{([^}]*)\}/g).pop().slice(7, -1).split(',')
+  .map(x => x.split(' as ')).map(([local, as]) => [as ?? local, local]))
+const source = name => {
+  const start = catalog.indexOf(`function ${name}(`)
+  const next = catalog.slice(start + 10).search(/function \w+\(|var \w+=/)
+  return catalog.slice(start, next < 0 ? undefined : start + 10 + next)
+}
+
+// A JSX shim: the components only use the compiler cache, jsx/jsxs, class names and useId.
+const sentinel = Symbol.for('react.memo_cache_sentinel')
+const shim = { d: { c: n => Array(n).fill(sentinel) }, p: { jsx: (tag, props) => ({ tag, props }), jsxs: (tag, props) => ({ tag, props }) },
+  a: (...names) => names.filter(Boolean).join(' '), y: { useId: () => ':agent:' } }
+const kebab = name => ({ className: 'class', viewBox: 'viewBox' })[name] ?? name.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
+const escape = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+function svg(node) {
+  if (node == null || node === false) return ''
+  if (typeof node !== 'object') return escape(node)
+  if (Array.isArray(node)) return node.map(svg).join('')
+  const { children, style, ...props } = node.props
+  const attrs = Object.entries(props).filter(([k, v]) => v != null && v !== false && k !== 'className' && k !== 'aria-hidden')
+    .map(([k, v]) => ` ${kebab(k)}="${escape(v)}"`).join('')
+  const css = style ? ` style="${Object.entries(style).map(([k, v]) => `${kebab(k)}:${typeof v === 'number' ? v + 'px' : v}`).join(';')}"` : ''
+  return `<${node.tag}${attrs}${css}>${svg(children)}</${node.tag}>`
+}
+const render = name => {
+  const local = exported[imports[name]]
+  // eslint-disable-next-line no-new-func
+  const component = new Function('d', 'p', 'a', 'y', `${source(local)}; return ${local}`)(shim.d, shim.p, shim.a, shim.y)
+  return svg(component({ size: 14 }))
+}
+
+const svgs = {}
+for (const { agents, component } of branches) for (const agent of agents) svgs[agent] = render(component)
+if (!svgs.codex || !svgs.claude) throw new Error('Orca changed its icon code; update tools/agent-icons.mjs.')
+// The letter icon Orca falls back to, with the letter left as a placeholder.
+const letterName = picker.match(/jsx\)\((\w+),\{letter:`\?`/)[1]
+const letter = render(letterName).replace('>?</text>', '>{letter}</text>')
+
+// Image icons: the catalog's iconUrl, then the picker's own map.
+const value = (text, name) => {
+  const m = text.match(new RegExp(`[,;{\\s]${name}=\`([^\`]*)\``))
+  return m?.[1]
+}
+const images = {}
+const map = picker.match(/_n=\{([^}]*)\}/)[1]
+for (const [, key, raw] of map.matchAll(/"?([\w-]+)"?:(`[^`]*`|\w+)/g))
+  images[key] = raw.startsWith('`') ? raw.slice(1, -1) : value(picker, raw)
+const labels = {}
+for (const [, id, rest] of catalog.matchAll(/\{id:`([^`]+)`,label:\w+\(`[^`]*`,`([^`]*)`\)/g)) labels[id] = rest
+for (const [, id, icon] of catalog.matchAll(/\{id:`([^`]+)`,label:[^{}]*?iconUrl:(\w+)/g)) images[id] = value(catalog, icon)
+for (const key of Object.keys(images)) if (!images[key] || svgs[key]) delete images[key]
+
+const out = `// Generated by tools/agent-icons.mjs from Orca's own agent icons (Sessions & History). Do not edit.
+export const agentLabels: Record<string, string> = ${JSON.stringify(labels)}
+export const agentSvgs: Record<string, string> = ${JSON.stringify(svgs, null, 1)}
+export const agentImages: Record<string, string> = ${JSON.stringify(images, null, 1)}
+export const letterSvg = ${JSON.stringify(letter)}
+`
+writeFileSync(new URL('../src/agent-icons.ts', import.meta.url), out)
+console.log(`svg: ${Object.keys(svgs).join(' ')}\nimages: ${Object.keys(images).join(' ')}\nlabels: ${Object.keys(labels).length}`)

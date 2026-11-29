@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.orca/
+node_modules/
+.DS_Store
+REQUIREMENTS.md

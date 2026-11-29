@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="./panel.css" />
+    <title>Project Threads</title>
+  </head>
+  <body>
+    <header>
+      <strong>Threads</strong
+      ><button id="filter" aria-label="Sidebar options" title="Sidebar options" aria-haspopup="menu">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14m-11 4.5h8m-5.5 4.5h3" /></svg></button
+      ><button id="find" aria-label="Search threads" title="Search threads" aria-expanded="false">
+        <svg viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="7.8" cy="7.8" r="5.3" />
+          <path d="m12 12 4 4" />
+        </svg>
+      </button>
+    </header>
+    <div id="searchbox" hidden>
+      <input
+        id="query"
+        type="search"
+        aria-label="Search threads"
+        placeholder="Search threads"
+        autocomplete="off"
+      /><button id="clear" aria-label="Close search">×</button>
+    </div>
+    <div id="status" role="status"></div>
+    <main aria-label="Project threads"></main>
+    <div id="menu" role="menu" hidden></div>
+    <script type="module" src="./sidebar.ts"></script>
+  </body>
+</html>
