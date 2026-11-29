@@ -8,7 +8,7 @@ export interface Link { parent: ChatRef; child: ChatRef; created: number; phase?
 export interface Library { links: Link[]; pinned?: ChatRef[]; prefs: Prefs }
 
 function call<T>(args: string[]): Promise<T> {
-  return companion('orca-child-thread', args, 'Project Threads could not read its library.')
+  return companion('orca-child-thread', args, 'Threadex could not read its library.')
 }
 /** Links, pins and preferences, kept in a database shared with the `orca-child-thread` command agents run. */
 export const library = {
@@ -18,7 +18,7 @@ export const library = {
     '--parent-record', JSON.stringify(parent), ...(prompt ? ['--prompt', prompt] : [])]),
   task: (action: 'start' | 'dismiss' | 'brief', id: string) => call<{ notice?: string; brief?: string }>([action, id]),
   watch(changed: () => void) {
-    const path = join(appData('Orca Project Threads'), 'library.sqlite3')
+    const path = join(appData('Threadex'), 'library.sqlite3')
     watchFile(path, { persistent: false, interval: 1800 }, changed)
     return () => unwatchFile(path, changed)
   }

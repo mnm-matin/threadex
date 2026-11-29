@@ -28,7 +28,8 @@ def plain(workspace):
 
 
 def adopted_session(identity):
-    """The native chat ID Project Threads gives a saved transcript, so retries and the sidebar agree."""
+    """The native chat ID Threadex gives a saved transcript, so retries and the sidebar agree."""
+    # The namespace keeps the plugin's former name so chats it already opened keep their IDs.
     return str(uuid.uuid5(uuid.NAMESPACE_URL, 'orca-project-threads:chat:' + identity))
 
 

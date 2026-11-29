@@ -1,15 +1,15 @@
 {
   "manifestVersion": 2,
-  "id": "project-threads",
-  "name": "Project Threads",
-  "version": "0.14.1",
-  "description": "Browse conversations by project and start a chat in the same checkout.",
+  "id": "threadex",
+  "name": "Threadex",
+  "version": "0.15.0",
+  "description": "A Codex-style sidebar for Orca: projects, workspaces and agent threads in one list.",
   "engines": { "orca": ">=1.4.278" },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
-    "panels": [{ "id": "threads", "title": "Project Threads", "icon": "folder", "entry": "src/panel.html", "ui": "html" }],
+    "panels": [{ "id": "threads", "title": "Threadex", "icon": "folder", "entry": "src/panel.html", "ui": "html" }],
     "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }]
   },
   "capabilities": [

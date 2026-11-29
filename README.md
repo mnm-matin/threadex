@@ -1,4 +1,4 @@
-# Project Threads
+# Threadex
 
 A compact project and thread list for Orca’s right sidebar, in the style of the T3 Code, Codex and Claude desktop sidebars: projects, their named workspaces, and every conversation in them, with native chats, child threads, sorting, grouping and pins.
 
@@ -16,11 +16,11 @@ It lists Orca’s open chats together with the full local Agent Session History 
 orca plugin install <path-or-repository>
 ```
 
-Orca lists the access the plugin asks for and prints the command to approve it. Then open **Project Threads** in the right sidebar, or run `orca plugin open <publisher>.project-threads`.
+Orca lists the access the plugin asks for and prints the command to approve it. Then open **Threadex** in the right sidebar, or run `orca plugin open <publisher>.threadex`.
 
 ## Using the sidebar
 
-Click a project to fold it. **+** on a project or workspace opens an agent picker like Orca’s own, with the installed agents Orca can chat with and Orca’s default first; the new chat starts in that project’s existing folder. Project Threads never creates a Git branch or worktree.
+Click a project to fold it. **+** on a project or workspace opens an agent picker like Orca’s own, with the installed agents Orca can chat with and Orca’s default first; the new chat starts in that project’s existing folder. Threadex never creates a Git branch or worktree.
 
 Clicking a thread opens its chat, then shows the chat’s workspace and selects its tab. Repeat clicks reuse the same chat. A conversation is listed under the project that contains the folder its agent recorded, in the workspace that holds its native chat when that workspace contains the folder. Orca keeps one chat per conversation, so a conversation whose chat lives in an unrelated workspace is listed under its recorded folder and still opens where Orca holds it. If no Orca project contains the folder, the first click adds it as an Orca **folder** project (`orca repo add --kind folder`) and opens the chat there.
 
@@ -34,7 +34,7 @@ Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 
 - **Pin** adds a shortcut to **Pinned** while keeping the thread in its project. Pinned threads can be dragged into order.
 - **Rename** changes the Orca chat title for a native local chat, and a sidebar-only title for a saved transcript.
-- **Mark as unread**, **Copy** (title or session ID) and **Archive** apply to Project Threads only. Claude Code sessions archived in Claude Desktop start out archived here. Codex removes archived sessions from Agent Session History, so they do not appear.
+- **Mark as unread**, **Copy** (title or session ID) and **Archive** apply to Threadex only. Claude Code sessions archived in Claude Desktop start out archived here. Codex removes archived sessions from Agent Session History, so they do not appear.
 - **New child thread** starts a named chat under this one, in the same folder. Enter a task brief to start work immediately, or leave it empty for a blank chat.
 
 A project’s **⋯** offers **Pin project**, **Move up** and **Move down**. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
@@ -55,7 +55,7 @@ A parent agent can start a child chat with a brief, or suggest one for you to st
 
 ```sh
 ln -s "$PWD/companion/orca-child-thread" ~/.local/bin/orca-child-thread
-ln -s "$PWD/companion/orca-project-threads" ~/.claude/skills/orca-project-threads
+ln -s "$PWD/companion/threadex" ~/.claude/skills/threadex
 ```
 
 Then ask the parent agent to “start a child thread to review the tests”, or to “suggest a child task”. A suggestion appears under the parent: click its title to read the brief, **Start** to launch it, or **×** to dismiss it. If Orca refuses a launch, **×** beside **Retry start** removes the task; a chat Orca did create stays under its parent.
@@ -66,7 +66,7 @@ Subagents that Orca reports inside a chat appear under it with their last report
 
 ## What it reads and writes
 
-Project Threads runs as a trusted worker with your user account’s access. It makes no network requests.
+Threadex runs as a trusted worker with your user account’s access. It makes no network requests.
 
 Through Orca’s plugin API it reads your projects, workspaces and agent status, and shows workspaces.
 
@@ -80,7 +80,7 @@ It reads, and never modifies, these files that belong to other apps:
 
 It writes:
 
-- its own database of child links, pins and view preferences, at `~/Library/Application Support/Orca Project Threads/library.sqlite3` (shared with the `orca-child-thread` command);
+- its own database of child links, pins and view preferences, at `~/Library/Application Support/Threadex/library.sqlite3` (shared with the `orca-child-thread` command);
 - in Orca: new chats, a chat’s title when you rename it, and a folder project the first time you open a conversation recorded in an unregistered folder.
 
 ## Limitations

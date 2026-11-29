@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create linked native chats and share their metadata with Project Threads."""
+"""Create linked native chats and share their metadata with Threadex."""
 import argparse
 import json
 import os

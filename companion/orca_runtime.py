@@ -22,14 +22,16 @@ def app_data(name):
 
 def open_library():
     """The database of links, pins and preferences that the sidebar and `orca-child-thread` share."""
-    folder = app_data('Orca Project Threads')
+    folder, before = app_data('Threadex'), app_data('Orca Project Threads')
+    if not folder.exists() and before.exists():
+        before.rename(folder)  # The plugin was called Project Threads before 0.15.
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return sqlite3.connect(folder / 'library.sqlite3', timeout=10)
 
 
 def call(method, params, *, timeout=90):
     if not hasattr(socket, 'AF_UNIX') or not hasattr(os, 'getuid'):
-        raise ValueError('Project Threads reaches Orca through a local socket, which this system does not offer.')
+        raise ValueError('Threadex reaches Orca through a local socket, which this system does not offer.')
     profile = Path(os.getenv('ORCA_USER_DATA_PATH') or app_data('orca'))
     metadata = json.loads((profile / 'orca-runtime.json').read_bytes())
     endpoint = Path(next(t['endpoint'] for t in metadata['transports'] if t['kind'] == 'unix'))

@@ -33,7 +33,7 @@ export function companion<T>(script: string, args: string[], failure: string, op
     const child = execFile(python, ['-B', path, ...args], { timeout: options.timeout ?? 100000, maxBuffer: 128 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-        return reject(new Error(missing ? 'Project Threads needs Python 3, which was not found on this computer.' : stderr.trim() || failure))
+        return reject(new Error(missing ? 'Threadex needs Python 3, which was not found on this computer.' : stderr.trim() || failure))
       }
       try { resolve(JSON.parse(stdout)) } catch { reject(new Error(failure)) }
     })

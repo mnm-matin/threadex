@@ -31,7 +31,7 @@ export interface Thread {
   taskPhase?: Link['phase']; historyKey?: string; historyKeys?: string[]; folder?: string; paneRowKey?: string; schedule?: Schedule
   workspace: string; native: boolean; nativeId?: string; parentKey?: string; observed?: boolean; session?: string; sessions?: string[]; historyId?: string; historyIds?: string[]
   created?: number
-  /** Archived in the agent's own app (Claude Desktop). A Project Threads archive preference overrides it. */
+  /** Archived in the agent's own app (Claude Desktop). A Threadex archive preference overrides it. */
   archived?: boolean
   /** Why Orca cannot open this conversation in Chat. */
   blocked?: string
@@ -208,7 +208,7 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     const providerKey = key(host, wid, h.agent, h.sessionId)
     const id = h.sourceKey ? key(host, 'history', h.sourceKey) : providerKey
     const nativeId = h.nativeId || undefined
-    // A chat Project Threads just opened appears in the tab list before the history scan links it.
+    // A chat Threadex just opened appears in the tab list before the history scan links it.
     const nativeRow = [nativeId, h.adoptId].map(n => n ? nativeRows.get(key(host, wid, n)) || nativeIds.get(key(host, n)) : undefined)
       .find(row => row)
     const liveRow = nativeRow || providerRows.get(providerKey)

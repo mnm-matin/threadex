@@ -22,7 +22,7 @@ export function listPref(prefs: Prefs, name: string): string[] {
 }
 /** How projects are ordered. Older versions stored a manual project order under `sort`. */
 export const projectSort = (prefs: Prefs) => prefs.projects || (prefs.sort === 'manual' ? 'manual' : 'recent')
-/** A Project Threads archive preference wins over the agent app's own archive state. */
+/** A Threadex archive preference wins over the agent app's own archive state. */
 export function isArchived(g: Group, t: Thread, prefs: Prefs) {
   const k = rowPref('archive', g, t, prefs)
   return Object.hasOwn(prefs, k) ? !!prefs[k] : !!t.archived
