@@ -4,7 +4,9 @@ import { readCatalog, readOpenTabs, type Catalog } from './history'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { copyText, openNativeChat, runOrca } from './cli'
-import { addSchedule, groupThreads, reference, resumable, type Group, type History, type LiveWorkspace, type Snapshot, type Thread } from './model'
+import { launchMenu } from './launch-menu'
+import { orcaAssets } from './orca-assets'
+import { addSchedule, groupThreads, reference, type Group, type History, type LiveWorkspace, type Snapshot, type Thread } from './model'
 
 type Inventory = { worktrees: LiveWorkspace[]; truncated?: boolean }
 type Installed = { agents: { id: string; name: string; default?: boolean }[] }
@@ -74,7 +76,7 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     const now = revision ? Date.now() : 0
     firstSeen = new Map(opened.tabs.map(t => [t.sessionId, firstSeen.get(t.sessionId) ?? now]))
     snapshot = { groups: groupThreads(p.projects, w.workspaces, live.worktrees, history.sessions, saved.links,
-      saved.pinned, opened.tabs, firstSeen), prefs: saved.prefs, notices }
+      saved.pinned, opened.tabs, firstSeen, orcaAssets()?.chatAdopters), prefs: saved.prefs, notices }
     for (const group of snapshot.groups) {
       if (group.host !== 'local') continue
       for (const t of group.threads) {
@@ -145,6 +147,11 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
   }
   const noticed = (action: () => Promise<string>) => act(async () => ({ notice: await action() }))
   orca.panels.handle('threads.list', list)
+  // Orca's own agent marks and names, read from the installed app; the panel may only show data: images.
+  orca.panels.handle('threads.assets', () => {
+    const assets = orcaAssets()
+    return assets ? { labels: assets.labels, svgs: assets.svgs, images: assets.images, letter: assets.letter } : {}
+  })
   orca.panels.handle('threads.page', ({ revision, index }) => {
     const page = editions.get(revision)?.[index]
     if (!page) throw new Error('History was refreshed while loading. Refresh to read the latest list.')
@@ -157,7 +164,7 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     }
     throw new Error('This thread is no longer in the list. Refresh and try again.')
   }))
-  // A named workspace of the project, or its main checkout, and the agents Orca can start a chat with there.
+  // A named workspace of the project, or its main checkout, and the agents its + offers there.
   async function newChatTarget(key: string, workspace?: string) {
     const group = snapshot.groups.find(g => g.key === key)
     const target = workspace && Object.hasOwn(group?.workspaceNames ?? {}, workspace) ? workspace : group?.target
@@ -165,22 +172,29 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     if (group.host !== 'local') throw new Error('Start this project’s chat on its recording host.')
     const selector = /^(id|folder|identity|path):/.test(target) ? target : 'id:' + target
     const { agents } = await cli<Installed>(['agent', 'installed', '--worktree', selector])
-    const chat = agents.filter(a => resumable.has(a.id)).sort((a, b) => Number(!!b.default) - Number(!!a.default))
-    return { target, agents: chat }
+    return { target, agents: launchMenu(agents, cached?.catalog, Object.keys(orcaAssets()?.labels ?? {})) }
   }
   orca.panels.handle('threads.agents', async ({ key, workspace }) => ({ agents: (await newChatTarget(key, workspace)).agents }))
   orca.panels.handle('threads.new', ({ key, sessionId, workspace, agent }) => noticed(async () => {
     const { target, agents } = await newChatTarget(key, workspace)
     const chosen = agents.find(a => agent ? a.id === agent : a.default)
     if (!chosen) throw new Error(agent ? `${agent} is not installed for this workspace.` : 'Choose a default agent in Orca first.')
-    await openIn({agent: chosen.id, workspace: target, newSessionId: sessionId})
+    if (chosen.surface === 'terminal') {
+      await orca.host.call('agent.launch', { workspaceId: target, agent: chosen.id })
+      await orca.host.call('workspace.open', { workspaceId: target })
+    } else await openIn({agent: chosen.id, workspace: target, newSessionId: sessionId})
     return ''
   }))
   orca.panels.handle('threads.search', async ({ query, cursor }) => {
     if (!query.trim()) return { keys: [] }
     type Hit = { sessionId: string; agent: string; source?: { filePath?: string }; structuredSession?: { sessionId: string } }
-    const result = await cli<{ kind: string; hits?: Hit[]; page?: { cursor?: string; hasMore: boolean } }>(
-      ['search', '--query', query, '--scope', 'conversation', '--limit', '50', ...(cursor ? ['--cursor', cursor] : [])])
+    type Reply = { kind: string; hits?: Hit[]; page?: { cursor?: string; hasMore: boolean } }
+    const search = (from?: string) => cli<Reply>(['search', '--query', query, '--scope', 'conversation', '--limit', '50', ...(from ? ['--cursor', from] : [])])
+    // A cursor belongs to one index generation. Like Sessions & History (use-ai-vault-search.ts), a stale one
+    // restarts the search from its first page, and the panel replaces its hits.
+    let result = await search(cursor).catch((error): Reply => { if (cursor) return { kind: 'stale-cursor' }; throw error })
+    const restarted = !!cursor && (result.kind === 'stale-cursor' || result.kind === 'malformed-cursor')
+    if (restarted) result = await search()
     if (!result.hits) throw new Error('Orca’s transcript index is unavailable. Showing matching titles.')
     const records = new Map(cached?.catalog.sessions.map(h => [h.historyId, h]))
     const rows = snapshot.groups.filter(g => g.host === 'local').flatMap(g => g.threads)
@@ -206,14 +220,18 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
         found.add(candidates[0].thread.key)
       }
     }
-    return { keys: [...found], ...(result.page?.hasMore && result.page.cursor ? { cursor: result.page.cursor } : {}) }
+    return { keys: [...found], ...(result.page?.hasMore && result.page.cursor ? { cursor: result.page.cursor } : {}),
+      ...(restarted ? { restarted } : {}) }
   })
   orca.panels.handle('threads.copy', async ({ key, field }) => {
     for (const g of snapshot.groups) {
       const t = g.threads.find(t => t.key === key)
       if (!t) continue
       const title = snapshot.prefs?.[rowPref('title', g, t, snapshot.prefs)]
-      const text = field === 'title' ? (typeof title === 'string' && title || t.title) : t.nativeId || t.session
+      // The transcript the chat resumes from, as Sessions & History's Copy Log Path gives it.
+      const path = () => cached?.catalog.sessions.find(h => h.historyId === t.historyId)?.filePath
+      const text = field === 'title' ? (typeof title === 'string' && title || t.title) : field === 'path' ? path() : t.nativeId || t.session
+      if (!text && field === 'path') throw new Error('Orca has no saved transcript for this chat yet.')
       if (!text) break
       await copyText(text)
       return { notice: '' }
@@ -236,7 +254,7 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     throw new Error('Refresh to locate this thread.')
   }))
   orca.panels.handle('threads.pref', async ({ key, value }) => {
-    if (!(['sort','projects','group','times','view','folded'].includes(key) || ['pin:','archive:','unread:','order:','collapsed:'].some(prefix => key.startsWith(prefix)))) throw new Error('Unknown preference.')
+    if (!(['sort','projects','group','times','view','folded','sections'].includes(key) || ['pin:','archive:','unread:','order:','collapsed:','section:'].some(prefix => key.startsWith(prefix)))) throw new Error('Unknown preference.')
     const target = value === true && key.startsWith('pin:') ? snapshot.groups.flatMap(g =>
       g.threads.filter(t => key === rowPref('pin',g,t,snapshot.prefs || {})).map(t => reference(t,g.host)))[0] : undefined
     ownWrite = Date.now()

@@ -105,6 +105,9 @@ def project(result, codex_marks=None, native_marks=None, archived_claude=frozens
                                  filePath=row.get('filePath'), codexHome=row.get('codexHome'),
                                  workspaceId=owner.get('workspaceId'), nativeId=owner.get('sessionId'),
                                  createdAt=millis(row.get('createdAt')) or updated, adoptId=adopted_session(identity))
+        # Orca refuses to resume a transcript without a single turn (isAiVaultSessionResumableContent).
+        if not row.get('messageCount') and not any(m.get('role') in ('user', 'assistant') for m in row.get('previewMessages') or []):
+            records[identity]['empty'] = True
         if row['agent'] == 'codex' and owner.get('workspaceId') and str(row.get('filePath') or '').endswith('.jsonl'):
             started = start_folder(row['filePath'])
             if started:
@@ -124,9 +127,30 @@ def project(result, codex_marks=None, native_marks=None, archived_claude=frozens
     return dict(sessions=list(records.values()), partial=bool(result.get('issues')), scheduledChats=native_marks or {})
 
 
+LAUNCH_SETTINGS = ('defaultTuiAgent', 'disabledTuiAgents', 'agentDefaultSurface', 'nativeChatProviders')
+
+
+def chat_agents(rpc=call):
+    """What the + picker needs to build Orca's own new-agent menu: the agents Orca can start a chat with and the
+    launch settings that menu reads (buildNewTabAgentMenuRows in Orca's agent-launch-picker-rows.ts)."""
+    result = {}
+    try:
+        result['chatAgents'] = [row['agent'] for row in rpc('agentSession.agents', {}).get('agents') or []]
+        settings = rpc('settings.get', {})
+        settings = settings.get('settings', settings)
+        result['launchSettings'] = {key: settings[key] for key in LAUNCH_SETTINGS if settings.get(key) is not None}
+    except ValueError:
+        pass
+    return result
+
+
 if __name__ == '__main__':
     try:
-        result = open_tabs(json.load(sys.stdin)) if sys.argv[1:] == ['tabs'] else project(read_catalog('--refresh' in sys.argv[1:]), *read_marks(), claude_archived(), codex_projects())
+        if sys.argv[1:] == ['tabs']:
+            result = open_tabs(json.load(sys.stdin))
+        else:
+            result = project(read_catalog('--refresh' in sys.argv[1:]), *read_marks(), claude_archived(), codex_projects())
+            result.update(chat_agents())
         json.dump(result, sys.stdout, separators=(',', ':'))
     except (OSError, ValueError, KeyError, StopIteration, TypeError):
         sys.exit('Orca’s full session history could not be read.')

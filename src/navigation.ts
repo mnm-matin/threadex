@@ -3,7 +3,19 @@ import type { Prefs } from './library'
 
 export interface Row { g: Group; t: Thread; children: Row[]; latest?: number }
 /** `workspace` names the Orca workspace a section's + starts chats in, when it is not the project's main one. */
-export interface Section { id: string; label: string; rows: Row[]; group?: Group; depth: number; workspace?: string }
+export interface Section { id: string; label: string; rows: Row[]; group?: Group; depth: number; workspace?: string
+  /** A section the user created (Codex's custom sidebar sections); it holds projects. */
+  custom?: string }
+export interface CustomSection { id: string; name: string }
+/** User-created sections, in order (Codex: sidebar-custom-sections). */
+export const customSectionsKey = 'sections'
+export const projectSection = (g: Group) => 'section:' + g.key
+export function customSections(prefs: Prefs): CustomSection[] {
+  try {
+    const list = JSON.parse(String(prefs[customSectionsKey] || '[]'))
+    return Array.isArray(list) ? list.filter((s): s is CustomSection => typeof s?.id === 'string' && typeof s?.name === 'string') : []
+  } catch { return [] }
+}
 export function threadPin(g: Group, t: Thread, prefs: Prefs) {
   return rowPref('pin',g,t,prefs)
 }
@@ -26,6 +38,20 @@ export const projectSort = (prefs: Prefs) => prefs.projects || (prefs.sort === '
 export function isArchived(g: Group, t: Thread, prefs: Prefs) {
   const k = rowPref('archive', g, t, prefs)
   return Object.hasOwn(prefs, k) ? !!prefs[k] : !!t.archived
+}
+
+/** A compact age, with the steps of Orca's Sessions & History (ai-vault-session-time.tsx): minutes, hours, days
+ *  under 30, months under 12, then years. */
+export function formatAge(time: number, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - time) / 60000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return minutes + 'm'
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return hours + 'h'
+  const days = Math.floor(hours / 24)
+  if (days < 30) return days + 'd'
+  const months = Math.floor(days / 30)
+  return months < 12 ? months + 'mo' : Math.floor(months / 12) + 'y'
 }
 
 function compareText(a: string, b: string) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) }
@@ -55,8 +81,9 @@ function forest(rows: Row[], search: string, prefs: Prefs, hits: ReadonlySet<str
   }
   function filter(siblings: Row[], inherited: boolean): Row[] {
     return siblings.filter(r => {
-      const matched = inherited || hits.has(r.t.key) || [r.g.name, r.g.path, r.g.workspaceNames[r.t.workspace], r.t.title, r.t.agent]
-        .some(x => x?.toLowerCase().includes(search))
+      // Like Sessions & History's filter text, a session ID or the recorded folder finds the thread too.
+      const matched = inherited || hits.has(r.t.key) || [r.g.name, r.g.path, r.g.workspaceNames[r.t.workspace], r.t.title, r.t.agent,
+        r.t.folder, r.t.nativeId, ...(r.t.sessions ?? [r.t.session])].some(x => x?.toLowerCase().includes(search))
       r.children = filter(r.children, matched)
       r.latest = r.children.reduce((latest, child) => Math.max(latest, child.latest ?? child.t.time), r.t.time)
       return matched || r.children.length > 0
@@ -180,6 +207,26 @@ export function sections(groups: Group[], prefs: Prefs, query: string, hits: Rea
   const pinned = listPref(prefs, pinOrder)
   const pinRank = (r: Row) => { const i = pinned.indexOf(threadPin(r.g, r.t, prefs)); return i < 0 ? Infinity : i }
   pins.sort((a, b) => pinRank(a) - pinRank(b))
-  if (pins.length && !archived) result.unshift({ id: 'pinned', label: 'Pinned', rows: pins, depth: 0 })
-  return result
+  const byProject = !prefs.group || prefs.group === 'project' || prefs.group === 'workspace'
+  const arranged = byProject ? inCustomSections(result, prefs, !!query.trim()) : result
+  // Like the Codex sidebar: Pinned, then the user's own sections, then the remaining projects.
+  if (pins.length && !archived) arranged.unshift({ id: 'pinned', label: 'Pinned', rows: pins, depth: 0 })
+  return arranged
+}
+
+/** Puts each project the user filed into a section under that section's header, without indenting it (as Codex does). */
+function inCustomSections(result: Section[], prefs: Prefs, searching: boolean): Section[] {
+  const custom = customSections(prefs)
+  if (!custom.length) return result
+  const folded = listPref(prefs, 'folded')
+  const ids = new Set(custom.map(c => c.id))
+  const home = (s: Section) => { const id = s.group && prefs[projectSection(s.group)]; return typeof id === 'string' && ids.has(id) ? id : '' }
+  const arranged: Section[] = []
+  for (const c of custom) {
+    const members = result.filter(s => home(s) === c.id)
+    if (searching && !members.length) continue
+    const header = { id: 'custom:' + c.id, label: c.name, rows: [], depth: 0, custom: c.id }
+    arranged.push(header, ...(searching || !folded.includes(header.id) ? members : []))
+  }
+  return [...arranged, ...result.filter(s => !home(s))]
 }

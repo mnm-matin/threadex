@@ -10,9 +10,13 @@ import uuid
 from orca_runtime import call, open_library
 
 
-# Matches the provider adoption table in Orca 1.4.278.
-ADOPTERS = {agent: (agent,) for agent in ('antigravity', 'claude', 'codex', 'grok', 'hermes', 'omp', 'opencode', 'pi')}
-ADOPTERS['opencode2'] = ('opencode2', 'opencode')
+# Chat agents to try for a history row; Orca's createSupport decides whether each can take it over. OpenCode 2
+# rows can also be taken over by an OpenCode chat (CLI_CONVERSATION_ADOPTING_AGENTS in Orca's source).
+def adopters(agent):
+    return (agent, 'opencode') if agent == 'opencode2' else (agent,)
+# The names Orca's agent catalog gives them (src/agent-icons.ts holds the full list).
+LABELS = dict(antigravity='Antigravity', claude='Claude', codex='Codex', grok='Grok', hermes='Hermes', omp='OMP',
+              opencode='OpenCode', opencode2='OpenCode 2', pi='Pi')
 
 
 # Orca lists a workspace either by `repo::path` ID or by a ready-made selector such as `identity:…`.
@@ -33,15 +37,43 @@ def adopted_session(identity):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, 'orca-project-threads:chat:' + identity))
 
 
+def explain(refusal, agent):
+    """Orca's own words for a refused resume (notifyAiVaultSessionResumeInChatFailure and the refusal reason words)."""
+    code, details = refusal.get('code'), refusal.get('details') or {}
+    name = LABELS.get(agent, agent or 'The agent')
+    if details.get('reason') == 'conversationHeldElsewhere' and not details.get('owner'):
+        return f'{name} is running this conversation in another terminal. Quit it there or close that terminal, then try again.'
+    if code == 'agent_session_conflict':
+        return 'Another chat is already holding this conversation.'
+    if code == 'agent_session_identity_required':
+        if details.get('otherFolder'):
+            return 'This conversation was saved in another folder.'
+        if details.get('reason') == 'transcriptNotFound':
+            return f"{name} hasn't saved this conversation yet. Try again after it replies."
+        return "This conversation's history could not be loaded, so it cannot be resumed in chat."
+    return refusal.get('message') or code or 'Orca could not open this chat.'
+
+
+def unavailable(reason, agent):
+    """Why `agentSession.createSupport` declined, in Orca's words (structuredChatUnavailableText)."""
+    if reason == 'workspace-access':
+        return "Orca doesn't have permission to open this workspace folder. Check the folder's permissions and try again."
+    if reason == 'remote':
+        return 'Chat is not available over SSH. Open this chat on its recording host.'
+    if reason == 'agent':
+        return f'Orca cannot open {LABELS.get(agent, agent)} conversations in Chat.'
+    return f'This workspace cannot run a {LABELS.get(agent, agent)} chat. Check the agent installation in Orca.'
+
+
 class Refused(ValueError):
-    def __init__(self, refusal):
-        super().__init__(refusal.get('message') or refusal.get('code') or 'Orca could not open this chat.')
+    def __init__(self, refusal, agent=None):
+        super().__init__(explain(refusal, agent))
         self.details = refusal.get('details') or {}
 
 
-def require_ok(result):
+def require_ok(result, agent=None):
     if result.get('ok') is not True:
-        raise Refused(result.get('refusal') or {})
+        raise Refused(result.get('refusal') or {}, agent)
     return result
 
 
@@ -91,21 +123,23 @@ def create_chat(session, fields, rpc, operation=None):
     fingerprint = hashlib.sha256(canonical).hexdigest()
     envelope = dict(sessionId=session, clientOperationId=operation or operation_id(fingerprint),
                     expectedRuntimeFence=None, payloadFingerprint=fingerprint)
-    return require_ok(rpc('agentSession.create', dict(**fields, envelope=envelope)))
+    return require_ok(rpc('agentSession.create', dict(**fields, envelope=envelope)), fields.get('agent'))
 
 
 def supported_fields(agent, worktree, resume, rpc):
-    refusal = None
-    for adapter in ADOPTERS[agent]:
+    refusal = reason = None
+    for adapter in adopters(agent):
         fields = dict(worktree=worktree, agent=adapter, resumeFrom=resume)
         try:
-            if rpc('agentSession.createSupport', fields).get('supported'):
+            support = rpc('agentSession.createSupport', fields)
+            if support.get('supported'):
                 return fields
+            reason = reason or support.get('reason')
         except ValueError as error:
             refusal = refusal or error
     # Orca answers with a bare code when it cannot find the transcript from this workspace's folder.
     if refusal is None:
-        raise ValueError(f'Orca cannot resume this {agent} conversation in Chat in this workspace.')
+        raise ValueError(unavailable(reason, agent) if reason else f'Orca cannot resume this {agent} conversation in Chat in this workspace.')
     if str(refusal) != 'agent_session_identity_required':
         raise refusal
     raise ValueError(f'Orca cannot find this {agent} conversation from this project folder.')
@@ -119,8 +153,10 @@ def open_chat(item, rpc=call):
         if shown:
             return shown
         fields = dict(worktree=selector(item['workspace']), agent=item['agent'])
-        if not rpc('agentSession.createSupport', fields).get('supported'):
-            raise ValueError(f"Orca cannot create a native {item['agent']} chat in this workspace.")
+        support = rpc('agentSession.createSupport', fields)
+        if not support.get('supported'):
+            raise ValueError(unavailable(support['reason'], item['agent']) if support.get('reason')
+                             else f"Orca cannot create a native {item['agent']} chat in this workspace.")
         create_chat(session, fields, rpc)
         activate(session, item['workspace'], rpc)
         return dict(sessionId=session, workspace=plain(item['workspace']))
@@ -130,7 +166,7 @@ def open_chat(item, rpc=call):
         shown = reveal(native, rpc, allow_missing=bool(source))
         if shown:
             return shown
-    if agent not in ADOPTERS or not source:
+    if not source:
         raise ValueError(f'Orca does not support opening this {agent} history in Chat.')
     file_path = item.get('filePath') or ''
     if agent == 'antigravity':

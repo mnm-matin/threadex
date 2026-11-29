@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { groupThreads } from './model'
-import { sections, threadPin, rowPref } from './navigation'
+import { formatAge, projectSection, sections, threadPin, rowPref } from './navigation'
 import { history, live, projects, workspaces } from './fixtures'
 
 test('pins survive grouping changes, and archive, unread and transcript search refer to the same thread', () => {
@@ -77,4 +77,29 @@ test('pinned threads keep a dragged order', () => {
   assert.deepEqual(sections(gs, p, '')[0].rows.map(r => r.t.key), [a.key, b.key])
   p['order:pinned'] = JSON.stringify([threadPin(g, b, p), threadPin(g, a, p)])
   assert.deepEqual(sections(gs, p, '')[0].rows.map(r => r.t.key), [b.key, a.key])
+})
+
+test('ages step like Orca’s Sessions & History: minutes, hours, days, months, years', () => {
+  const now = Date.UTC(2026, 10, 29), minute = 60000, day = 1440 * minute
+  assert.deepEqual([30000, 5 * minute, 90 * minute, 3 * day, 45 * day, 400 * day, -minute].map(ago => formatAge(now - ago, now)),
+    ['now', '5m', '1h', '3d', '1mo', '1y', 'now'])
+})
+
+test('a session ID finds its thread, as in Sessions & History', () => {
+  const gs = groupThreads(projects, workspaces, [live], history)
+  const titles = (query: string) => sections(gs, { group: 'all' }, query).flatMap(s => s.rows.map(r => r.t.title))
+  assert.deepEqual(titles('PREVIOUS'), ['Investigate build times'])
+  assert.deepEqual(titles('one'), ['Plan the migration'])
+})
+
+test('projects filed in a section the user created sit under it, unindented, and fold with it', () => {
+  const gs = groupThreads(projects, workspaces, [live], history), g = gs[0]
+  const prefs = { sections: JSON.stringify([{ id: 's1', name: 'Clients' }]), [projectSection(g)]: 's1' }
+  const list = sections(gs, prefs, '')
+  assert.deepEqual(list.slice(0, 2).map(s => [s.label, s.depth]), [['Clients', 0], [g.name, 0]])
+  assert.equal(list[0].custom, 's1')
+  const folded = sections(gs, { ...prefs, folded: JSON.stringify(['custom:s1']) }, '')
+  assert.equal(folded.some(s => s.group?.key === g.key), false)
+  // A deleted section returns its projects to the main list.
+  assert.equal(sections(gs, { ...prefs, sections: '[]' }, '')[0].group?.key, g.key)
 })

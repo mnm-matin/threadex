@@ -2,22 +2,30 @@
   color-scheme: light dark;
   --fg: var(--orca-foreground, CanvasText);
   --muted: var(--orca-muted-foreground, GrayText);
-  --hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  /* Rows hover with Orca's --sidebar-accent (set by surface.ts). The opened chat is marked like Orca's current
+     workspace row (--worktree-sidebar-active): the foreground at 8% opacity, 10% in dark themes. */
+  --hover: var(--sidebar-accent, color-mix(in srgb, var(--fg) 6%, transparent));
+  --current: color-mix(in srgb, var(--fg) 8%, transparent);
   --border: var(--orca-border, ButtonBorder);
+}
+:root.dark {
+  --current: color-mix(in srgb, var(--fg) 10%, transparent);
 }
 * {
   box-sizing: border-box;
 }
+html {
+  background: var(--surface, var(--orca-background, Canvas));
+  /* Orca's .scrollbar-sleek (shared/styles/scrollbar-sleek.css). */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 34%, transparent) transparent;
+}
 body {
   margin: 0;
   padding: 4px 6px 8px;
-  font:
-    13px/1.35 -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  font: 13px/1.35 var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   color: var(--fg);
-  background: var(--orca-background, Canvas);
+  background: var(--surface, var(--orca-background, Canvas));
 }
 button,
 input,
@@ -104,11 +112,34 @@ svg:not(.agent-mark *) {
   width: 16px;
   padding: 1px;
 }
+/* Top-level rows (Pinned, ungrouped lists) start level with the section heading, as in Codex.
+   Their subthread arrow takes the agent mark's place on hover. */
+.thread.top {
+  --title-inset: 3px;
+}
+.thread.top .disclosure {
+  left: 4px;
+  z-index: 1;
+  opacity: 0;
+}
+.thread.top:is(:hover, :focus-within) .disclosure {
+  opacity: 1;
+}
+.thread.top:is(:hover, :focus-within):has(.disclosure) .agent-mark {
+  visibility: hidden;
+}
 .line:hover,
 .line:focus-within,
-.line.current,
 .line.menu-open {
   background: var(--hover);
+}
+.line.current {
+  background: var(--current);
+}
+.line .icon:hover:not(:disabled),
+.line .icon:focus-visible {
+  /* Translucent, so a row button still shows on its row's own hover fill. */
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
 }
 .line > button.name:hover,
 .line > button.name:focus-visible {
@@ -192,6 +223,43 @@ svg:not(.agent-mark *) {
 @media (prefers-reduced-motion: reduce) {
   .indicator.working svg { animation: none; }
 }
+.placeholder {
+  padding: 8px 8px 8px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.placeholder p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.placeholder svg {
+  width: 13px;
+  height: 13px;
+  animation: thread-working 1s linear infinite;
+}
+/* Orca's loading rows: bars in --sidebar-accent. */
+.skeleton {
+  height: 10px;
+  width: var(--width, 70%);
+  margin: 0 0 16px 21px;
+  border-radius: 3px;
+  background: var(--hover);
+}
+.retry {
+  padding: 3px 9px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .placeholder svg { animation: none; }
+}
+/* Matches of the previous query while the new one is searched (Orca dims stale results to 60%). */
+main.stale {
+  opacity: 0.6;
+}
 .more-rows {
   text-align: left;
   padding: 5px 8px 5px 21px;
@@ -207,7 +275,7 @@ input,
 textarea {
   width: 100%;
   min-width: 0;
-  background: var(--orca-background, Canvas);
+  background: transparent;
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 5px 7px;
@@ -293,4 +361,21 @@ hr {
 /* Agent marks are Orca's own SVGs: they keep their own size, fill and colour (currentColor is the row text). */
 .agent-mark svg {
   color: inherit;
+}
+/* User sections and Recents read as section headings, as in the Codex sidebar. */
+.line.section-head {
+  margin-top: 10px;
+}
+.line.section-head > button.name span {
+  color: var(--muted);
+  font-weight: 400;
+}
+input.section-name {
+  flex: 1;
+  min-width: 0;
+  margin: 1px 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--orca-ring, var(--border));
+  border-radius: 5px;
+  background: transparent;
 }

@@ -89,6 +89,7 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
             if (name === 'threads.list')
               return { groups: [g], prefs, notices: [], next: { revision: 1, index: 1 } }
             if (name === 'threads.page') return { groups: [{ ...g, threads: [older] }], notices: [] }
+            if (name === 'threads.assets') return { labels: { codex: 'Codex', claude: 'Claude' } }
             if (name === 'threads.agents') return { agents: [{ id: 'codex', name: 'Codex', default: true }, { id: 'claude', name: 'Claude' }] }
             if (name === 'threads.new') {
               if (window.calls.filter(([called]) => called === 'threads.new').length === 1)
@@ -171,7 +172,7 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await menu('Mark as unread').click()
     await options()
     await menu('Organize sidebar').click()
-    await choose('In one list').click()
+    await choose('Recents').click()
     await btn('Search threads').click()
     await page.getByRole('searchbox').fill('inside transcript')
     await btn('Older chat').waitFor()

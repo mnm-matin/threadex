@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { threadWorker } from './worker'
-import { groupThreads } from './model'
+import { groupThreads, type History } from './model'
 import { history, live, projects, workspaces } from './fixtures'
 
 const noTabs = async () => ({ tabs: [], partial: false })
@@ -36,7 +36,7 @@ test('a chat just opened from history keeps the transcript time, so the list doe
 test('temporary and home folders collect in one group each, last, and unsupported agents are marked', () => {
   const at = (cwd: string, sourceKey: string, agent = 'codex') => ({ ...history[0], workspaceId: null, cwd, sourceKey, agent })
   const gs = groupThreads(projects, workspaces, [], [at('/private/tmp/a', 'a'), at('/private/var/folders/x/T/b', 'b'),
-    at('/Users/someone', 'c'), at('/repo', 'd', 'copilot'), at('/proj', 'e', 'claude')])
+    at('/Users/someone', 'c'), at('/repo', 'd', 'copilot'), at('/proj', 'e', 'claude')], [], [], [], new Map(), { codex: ['codex'], claude: ['claude'] })
   assert.deepEqual(gs.slice(0, 2).map(g => g.name), ['Notebook', 'proj'])
   assert.deepEqual(gs.slice(2).map(g => g.name).sort(), ['Home folder', 'Temporary folders'])
   const temporary = gs.find(g => g.name === 'Temporary folders')!
@@ -70,7 +70,7 @@ test('every thread click requests a chat action and + asks for a native chat', a
   const host = mockHost({ results })
   const worker = await mountWorker({ default: orca => threadWorker(orca, cli,
     { read: async () => ({ prefs: {}, links: [] }), set: async () => ({}),
-      child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {} }, async () => ({ sessions: history }), async target => {
+      child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {} }, async () => ({ sessions: history, chatAgents: ['claude', 'codex'] }), async target => {
       nativeCalls.push([target.newSessionId || target.nativeId, target.session, target.workspace])
       return { sessionId: target.newSessionId || target.nativeId || 'adopted', workspace: target.workspace }
     }, noTabs) }, { host })
@@ -80,8 +80,9 @@ test('every thread click requests a chat action and + asks for a native chat', a
   const notices = []
   for (const t of g.threads) notices.push((await worker.request('threads.open', { key: t.key })).notice)
   assert.deepEqual(notices, ['', 'This terminal has no saved conversation that Orca can open in Chat.', ''])
-  // The + picker lists agents Orca can chat with, default first.
-  assert.deepEqual((await worker.request('threads.agents', { key: g.key })).agents.map(a => a.id), ['codex', 'claude'])
+  // The + picker follows Orca's menu: chats (default first), then installed agents that start in a terminal.
+  assert.deepEqual((await worker.request('threads.agents', { key: g.key })).agents.map(a => `${a.id}:${a.surface}`),
+    ['codex:chat', 'claude:chat', 'aider:terminal'])
   await worker.request('threads.new', { key: g.key, sessionId: 'fresh-chat' })
   assert.deepEqual(host.callsOf('workspace.open').map(c => (c as { workspaceId: string }).workspaceId), ['p::/repo', 'p::/repo', 'p::/repo'])
   // Each open selects the chat again after showing its workspace.
@@ -286,5 +287,54 @@ test('a second saved chat opened before the next refresh still carries its trans
     const { groups } = await worker.request('threads.list')
     for (const t of groups[0].threads) await worker.request('threads.open', { key: t.key })
     assert.deepEqual(opened.sort(), [['a', '/a.jsonl', '/accounts/one/home'], ['b', '/b.jsonl', '/accounts/one/home']])
+  } finally { await worker.deactivate() }
+})
+
+test('history Orca will not resume in Chat is marked on its row: empty transcripts and Antigravity references', () => {
+  const at = (sourceKey: string, more: Partial<History>) => ({ ...history[0], sourceKey, ...more })
+  const [g] = groupThreads(projects, workspaces, [], [
+    at('empty', { empty: true }), at('held', { empty: true, nativeId: 'chat' }),
+    at('ide', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-ide/brain/1/overview.txt' }),
+    at('acp', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-acp/brain/2/overview.txt' }),
+    at('cli', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-cli/brain/3/overview.txt' })])
+  const blocked = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.blocked
+  assert.match(blocked('empty')!, /no messages/)
+  assert.equal(blocked('held'), undefined)
+  assert.match(blocked('ide')!, /new CLI conversation/)
+  assert.match(blocked('acp')!, /new CLI conversation/)
+  assert.equal(blocked('cli'), undefined)
+})
+
+test('a search page from an older index restarts from the first page, and the panel is told to replace its hits', async () => {
+  const base={...history[0],historyId:'h1',sourceKey:'s1',filePath:'/a/one.jsonl'}
+  const host=mockHost({results:{'project.list':{projects,truncated:false},'workspace.list':{workspaces,truncated:false}}})
+  const calls:string[][]=[]
+  const cli=async <T,>(args:string[])=>{
+    if (args[0]==='worktree') return {worktrees:[]} as T
+    calls.push(args)
+    if (args.includes('stale')) return {kind:'stale-cursor'} as T
+    if (args.includes('rejected')) throw new Error('The host did not recognise that --cursor value.')
+    return {kind:'results',hits:[{agent:base.agent,sessionId:base.sessionId,source:{filePath:base.filePath}}],page:{hasMore:false}} as T
+  }
+  const worker=await mountWorker({default:orca=>threadWorker(orca,cli,{
+    read:async()=>({links:[],prefs:{}}),set:async()=>({}),child:async()=>({notice:''}),task:async()=>({}),watch:()=>()=>{}
+  },async()=>({sessions:[base]}), undefined, noTabs)},{host})
+  try {
+    const list=await worker.request('threads.list')
+    const key=list.groups[0].threads[0].key
+    for (const cursor of ['stale','rejected'])
+      assert.deepEqual(await worker.request('threads.search',{query:'q',cursor}),{keys:[key],restarted:true})
+    assert.deepEqual(calls.map(c=>c.slice(-2)),[['--cursor','stale'],['--limit','50'],['--cursor','rejected'],['--limit','50']])
+  } finally {await worker.deactivate()}
+})
+
+test('copying the transcript path of a chat without a saved transcript explains why', async () => {
+  const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false } } })
+  const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>() => ({ worktrees: [] }) as T, {
+    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {}
+  }, async () => ({ sessions: [{ ...history[0], historyId: 'h', sourceKey: 's' }] }), undefined, noTabs) }, { host })
+  try {
+    const { groups } = await worker.request('threads.list')
+    await assert.rejects(worker.request('threads.copy', { key: groups[0].threads[0].key, field: 'path' }), /no saved transcript/)
   } finally { await worker.deactivate() }
 })

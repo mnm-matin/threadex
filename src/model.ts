@@ -24,6 +24,8 @@ export interface ChatRef {
 export interface History { sessionId: string; workspaceId: string | null; hostId: string; agent: string; title: string; updatedAt: number
   cwd?: string | null; cwdAliases?: string[]; startCwd?: string; nativeId?: string | null; historyId?: string; sourceKey?: string; filePath?: string; codexHome?: string | null; schedule?: Schedule
   createdAt?: number | null; adoptId?: string; archived?: boolean
+  /** The transcript holds no turn yet, so Orca will not resume it. */
+  empty?: boolean
   /** The Codex desktop project the thread is filed under; several can share one folder. */
   codexProject?: string }
 export interface Thread {
@@ -43,8 +45,13 @@ const key = (...parts: string[]) => JSON.stringify(parts)
 const onHost = (id: string | null) => id || 'local'
 const pathOf = (value: string) => value.replace(/[\\/]+$/, '') || '/'
 const within = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : root + '/')
-// Agents whose saved transcripts Orca can resume as a native chat (Orca 1.4.278).
-export const resumable = new Set(['antigravity', 'claude', 'codex', 'grok', 'hermes', 'omp', 'opencode', 'opencode2', 'pi'])
+/** Antigravity IDE, 2.0 and Orca chat transcripts that agy cannot resume natively; Orca only continues them in a new CLI
+ *  conversation (isAntigravityReferenceSession in antigravity-session-origin.ts). */
+export function antigravityReference(filePath = '') {
+  const parts = filePath.split(/[\\/]+/).filter(Boolean), brain = parts.lastIndexOf('brain')
+  return brain >= 1 && parts[brain - 1] === 'antigravity-acp' ||
+    brain >= 2 && parts[brain - 2] === '.gemini' && ['antigravity', 'antigravity-ide'].includes(parts[brain - 1])
+}
 const temporary = /^(\/private)?\/(tmp|var\/folders)(\/|$)/
 const home = /^\/(Users|home)\/[^/]+$/
 function folderGroup(host: string, folder: string): Group {
@@ -71,7 +78,9 @@ export function reference(t: Thread, host: string): ChatRef {
     ...(t.nativeId ? { nativeId: t.nativeId } : {}), ...(t.session ? { session: t.session } : {}) }
 }
 
-export function groupThreads(projects: Project[], workspaces: Workspace[], live: LiveWorkspace[], history: History[], links: Link[] = [], pinned: ChatRef[] = [], openTabs: NativeTab[] = [], firstSeen: ReadonlyMap<string, number> = new Map()): Group[] {
+export function groupThreads(projects: Project[], workspaces: Workspace[], live: LiveWorkspace[], history: History[], links: Link[] = [], pinned: ChatRef[] = [], openTabs: NativeTab[] = [], firstSeen: ReadonlyMap<string, number> = new Map(),
+  /** Orca's adoption table (orca-assets.ts); without it every agent is offered and Orca decides on click. */
+  chatAdopters?: Record<string, string[]>): Group[] {
   const groups = new Map<string, Group>()
   const byWorkspace = new Map<string, Group>()
   const roots = new Map<string, string>()
@@ -258,7 +267,11 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     }
     if (rows.has(id)) continue
     const folder = h.cwd || byId.get(key(host,wid))?.path
-    const blocked = host === 'local' && (!resumable.has(h.agent) ? `Orca can’t open ${h.agent} history in Chat.`
+    // As Sessions & History decides (ai-vault-session-resume-in-chat.ts); a chat Orca already holds reopens instead.
+    const blocked = host === 'local' && (chatAdopters && !Object.hasOwn(chatAdopters, h.agent) ? `Orca can’t open ${h.agent} history in Chat.`
+      : nativeId ? ''
+      : h.agent === 'antigravity' && antigravityReference(h.filePath) ? 'Orca can only continue this Antigravity transcript in a new CLI conversation, not in Chat.'
+      : h.empty ? 'This conversation has no messages yet, so Orca can’t resume it in Chat.'
       : !wid && (group.scratch || !folder) ? 'This conversation was recorded outside a project folder, so Orca can’t resume it in Chat.' : '')
     const row: Thread = { key: id, title: h.title.trim() || h.agent, agent: h.agent, state: 'saved',
       time: h.updatedAt, workspace: wid, ...(folder ? { folder } : {}), session: h.sessionId, native: false,

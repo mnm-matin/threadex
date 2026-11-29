@@ -18,7 +18,7 @@ before(async () => {
 })
 after(async () => browser?.close())
 
-async function sidebar(t) {
+async function sidebar(t, { ready = 'Parent chat' } = {}) {
   const page = await browser.newPage({ viewport: { width: 333, height: 640 } })
   t.after(() => page.close())
   await page.route(origin + '/**', async (route) => {
@@ -57,6 +57,11 @@ async function sidebar(t) {
       plugin: {
         on() {},
         async request(name, input) {
+          if (name === 'threads.list' && sessionStorage.getItem('hang')) return new Promise(() => {})
+          if (name === 'threads.list' && sessionStorage.getItem('failures') > 0) {
+            sessionStorage.setItem('failures', sessionStorage.getItem('failures') - 1)
+            throw new Error('Orca is still starting.')
+          }
           if (name === 'threads.list') return { groups: [group, second], prefs, notices: [] }
           if (name === 'threads.agents') return { agents: [{ id: 'codex', name: 'Codex', default: true }] }
           if (name === 'threads.new') { window.created.push(input); return { notice: '' } }
@@ -72,7 +77,7 @@ async function sidebar(t) {
   })
   await page.goto(origin + '/panel.html')
   const button = (name) => page.getByRole('button', { name, exact: true })
-  await button('Parent chat').waitFor()
+  if (ready) await button(ready).waitFor()
   return { page, button }
 }
 
@@ -162,4 +167,63 @@ test('projects reorder by dragging, and a named workspace starts chats in itself
   const [created] = await page.evaluate(() => window.created)
   assert.equal(created.key, 'g')
   assert.equal(created.workspace, 'r')
+})
+
+test('a project moves into a section the user creates and names, as in the Codex sidebar', async (t) => {
+  const { page, button } = await sidebar(t)
+  const item = (name) => page.getByRole('menuitem', { name, exact: true })
+  await button('Actions for Second project').click()
+  await item('Move to section').click()
+  await item('New section…').click()
+  const name = page.getByRole('textbox', { name: 'Section name' })
+  await name.waitFor()
+  await name.fill('Clients')
+  await name.press('Enter')
+  await page.locator('.line.section-head', { hasText: 'Clients' }).waitFor()
+  const headers = await page.locator('.line.group .name span').allTextContents()
+  assert.deepEqual(headers.slice(0, 2), ['Clients', 'Second project'])
+  const prefs = JSON.parse(await page.evaluate(() => sessionStorage.getItem('prefs')))
+  const [section] = JSON.parse(prefs.sections)
+  assert.equal(section.name, 'Clients')
+  assert.equal(prefs['section:h'], section.id)
+  await button('Actions for Clients').click()
+  await item('Delete section').click()
+  await page.locator('.line.section-head').waitFor({ state: 'detached' })
+})
+
+test('a list that fails before its first load offers Try again in place of the rows', async (t) => {
+  const { page, button } = await sidebar(t, { ready: '' })
+  await page.evaluate(() => { sessionStorage.setItem('failures', '1'); location.reload() })
+  await page.getByRole('alert').getByText('Orca is still starting.').waitFor()
+  assert.equal(await page.locator('#status').textContent(), '')
+  await button('Try again').click()
+  await button('Parent chat').waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
+})
+
+test('arrow keys move between rows and headers, and Home and End reach the ends', async (t) => {
+  const { page, button } = await sidebar(t)
+  const press = (key) => page.keyboard.press(key)
+  await button('Parent chat').focus()
+  await press('ArrowDown')
+  await assertFocused(button('Older chat'))
+  await press('ArrowDown')
+  await assertFocused(page.locator('.line.group', { hasText: 'Recurring tasks' }).getByRole('button').first())
+  await press('ArrowUp')
+  await press('ArrowUp')
+  await press('ArrowUp')
+  await assertFocused(page.locator('.line.group', { hasText: 'Notebook' }).getByRole('button').first())
+  await press('End')
+  await assertFocused(button('Second chat'))
+  await press('ArrowDown')
+  await assertFocused(button('Second chat'))
+  await press('Home')
+  await assertFocused(page.locator('.line.group', { hasText: 'Notebook' }).getByRole('button').first())
+})
+
+test('while the first list loads, the panel shows busy loading rows', async (t) => {
+  const { page } = await sidebar(t, { ready: '' })
+  await page.evaluate(() => { sessionStorage.setItem('hang', '1'); location.reload() })
+  await page.getByText('Loading threads…').waitFor()
+  assert.equal(await page.locator('[aria-busy="true"] .skeleton').count(), 6)
 })

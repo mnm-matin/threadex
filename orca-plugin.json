@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "threadex",
   "name": "Threadex",
-  "version": "0.15.0",
+  "version": "0.18.4",
   "description": "A Codex-style sidebar for Orca: projects, workspaces and agent threads in one list.",
   "engines": { "orca": ">=1.4.278" },
   "execution": "trusted-worker",

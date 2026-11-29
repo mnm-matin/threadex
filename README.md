@@ -24,7 +24,7 @@ Click a project to fold it. **+** on a project or workspace opens an agent picke
 
 Clicking a thread opens its chat, then shows the chat’s workspace and selects its tab. Repeat clicks reuse the same chat. A conversation is listed under the project that contains the folder its agent recorded, in the workspace that holds its native chat when that workspace contains the folder. Orca keeps one chat per conversation, so a conversation whose chat lives in an unrelated workspace is listed under its recorded folder and still opens where Orca holds it. If no Orca project contains the folder, the first click adds it as an Orca **folder** project (`orca repo add --kind folder`) and opens the chat there.
 
-Each row starts with the agent’s mark. Conversations recorded in temporary folders or the home folder are collected in **Temporary folders** and **Home folder** at the bottom. Rows Orca cannot open in Chat, such as Copilot, Cursor and Muse history, are dimmed and explain why on hover. Times come from the newest message, because resuming a transcript rewrites its file.
+Each row starts with the agent’s mark, read from the installed Orca so it matches Sessions & History; Threadex ships no logos. Conversations recorded in temporary folders or the home folder are collected in **Temporary folders** and **Home folder** at the bottom. Rows Orca cannot open in Chat are dimmed and explain why on hover. Which agents' history opens in Chat follows Orca's own adoption table, read from the installed Orca the same way. Times come from the newest message, because resuming a transcript rewrites its file.
 
 A spinning arc means **Working**, a speech bubble means **Waiting for input**, and a warning triangle means **Needs attention**, **Failed** or **Stopped**. Completed children show a check. A chat that finishes while you are elsewhere gets an unread dot until you open it. A small clock marks a scheduled conversation; hover it to see **Scheduled task attached**, **Scheduled task paused** or **Scheduled task run**.
 
@@ -37,7 +37,7 @@ Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 - **Mark as unread**, **Copy** (title or session ID) and **Archive** apply to Threadex only. Claude Code sessions archived in Claude Desktop start out archived here. Codex removes archived sessions from Agent Session History, so they do not appear.
 - **New child thread** starts a named chat under this one, in the same folder. Enter a task brief to start work immediately, or leave it empty for a blank chat.
 
-A project’s **⋯** offers **Pin project**, **Move up** and **Move down**. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
+A project’s **⋯** offers **Pin project**, **Move up**, **Move down** and **Move to section**. As in the Codex sidebar, **New section…** (in the sidebar options or a project’s **Move to section**) creates a named section that holds projects; a section’s **⋯** renames, reorders or deletes it, and deleting returns its projects to the main list. **Organize sidebar → Recents** lists every thread in one chronological list. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
 
 ### Organizing and searching
 
@@ -109,3 +109,4 @@ The browser tests need `typescript` and `playwright-core` resolvable by Node and
 | `src/cli.ts` | Runs the Orca CLI and the companion scripts |
 | `companion/` | Python: runtime calls, history listing, schedules, and the `orca-child-thread` command and skill |
 
+[ORCA-SYNC.md](ORCA-SYNC.md) lists what Threadex copies from Orca and the Orca internals it calls, for updating after an Orca release.

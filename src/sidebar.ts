@@ -1,9 +1,9 @@
 import type { PluginRequests } from 'orca'
 import type { Group, Snapshot, Thread } from './model'
-import { isArchived, listPref, pinOrder, projectOrder, projectPin, projectSort, rowPref, sections, threadPin, type Row, type Section } from './navigation'
+import { customSections, customSectionsKey, formatAge, isArchived, listPref, pinOrder, projectOrder, projectPin, projectSection, projectSort, rowPref, sections, threadPin, type CustomSection, type Row, type Section } from './navigation'
 import { mergeGroups } from './pages'
 import { controls, type Entry, type MenuItem } from './sidebar-menu'
-import { agentImages, agentLabels, agentSvgs, letterSvg } from './agent-icons'
+import { followSidebarColour } from './surface'
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
   const node = document.createElement(tag)
@@ -41,22 +41,25 @@ function icon(kind: keyof typeof paths) {
   svg.append(p)
   return svg
 }
-const agentName = (agent: string) => agentLabels[agent] || agent || 'Agent'
-/** The agent's mark exactly as Orca's Sessions & History draws it (see tools/agent-icons.mjs). */
+// Orca's own marks and names, sent by the worker from the installed Orca (orca-assets.ts).
+let marks: { labels?: Record<string, string>; svgs?: Record<string, string>; images?: Record<string, string>; letter?: string } = {}
+const agentName = (agent: string) => marks.labels?.[agent] || agent || 'Agent'
+const fallbackLetter = '<svg width="14" height="14" viewBox="0 0 14 14" xmlns="http://www.w3.org/2000/svg"><rect width="14" height="14" rx="3" fill="currentColor" fill-opacity="0.2"></rect><text x="7" y="10.5" text-anchor="middle" font-size="8.5" fill="currentColor" font-weight="700" font-family="system-ui, -apple-system, sans-serif">{letter}</text></svg>'
+/** The agent's mark exactly as Orca's Sessions & History draws it (see orca-assets.ts). */
 function agentMark(agent: string) {
   const holder = el('span', 'agent-mark')
   holder.title = agentName(agent)
   holder.setAttribute('aria-hidden', 'true')
-  if (agentImages[agent]) {
+  if (marks.images?.[agent]) {
     const img = el('img')
-    img.src = agentImages[agent]
+    img.src = marks.images[agent]
     img.alt = ''
     img.width = img.height = 14
     img.style.borderRadius = '2px'
     holder.append(img)
   } else {
     const letter = agentName(agent).charAt(0).toUpperCase().replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`)
-    holder.innerHTML = agentSvgs[agent] || letterSvg.replace('{letter}', letter)
+    holder.innerHTML = marks.svgs?.[agent] || (marks.letter || fallbackLetter).replace('{letter}', letter)
   }
   return holder
 }
@@ -129,18 +132,49 @@ function newSessionId() {
 const limits = new Map<string, number>()
 let groupLimit = 10
 let edit: { key: string; parent: string; mode: 'rename' | 'child'; title: string; prompt: string } | undefined
+/** The custom section whose name is being edited in its header. */
+let renamingSection: string | undefined
 let brief: { key: string; text: string } | undefined
 let searchId = 0,
   timer: ReturnType<typeof setTimeout> | undefined,
   nextCursor: string | undefined
 let hits = new Set<string>(),
-  searchNote = ''
+  searchNote = '',
+  // Set while a changed query waits for its transcript matches; the previous matches stay, dimmed, until they land.
+  searchPending = false
 const prefs = () => data.prefs ?? {}
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
 }
 function showStatus() {
-  status.textContent = [warning, loadError, searchNote, ...data.notices].filter(Boolean).join(' ')
+  // Before the first list arrives, a load error stands in the list itself, with Try again.
+  status.textContent = [warning, loaded ? loadError : '', searchNote, ...data.notices].filter(Boolean).join(' ')
+}
+/** What the list shows when it has no rows, as Orca's Sessions & History does (AiVaultSessionListStates.tsx). */
+function placeholder(): HTMLElement {
+  if (!loaded && loadError) {
+    const box = el('div', 'placeholder')
+    box.setAttribute('role', 'alert')
+    box.append(el('p', '', loadError), button('Try again', 'retry', () => { void refresh(true) }))
+    return box
+  }
+  if (!loaded) {
+    const box = el('div', 'placeholder loading')
+    box.setAttribute('aria-busy', 'true')
+    const label = el('p')
+    label.append(icon('working'), el('span', '', 'Loading threads…'))
+    box.append(label)
+    for (let i = 0; i < 6; i++) {
+      const bone = el('div', 'skeleton')
+      bone.setAttribute('aria-hidden', 'true')
+      bone.style.setProperty('--width', [78, 62, 70, 54, 66, 48][i] + '%')
+      box.append(bone)
+    }
+    return box
+  }
+  const view = prefs().view
+  return el('div', 'placeholder', input.value.trim() ? 'No matching threads'
+    : view === 'unread' ? 'No unread threads' : view === 'archived' ? 'No archived threads' : 'No threads yet')
 }
 async function refresh(f = false): Promise<void> {
   force ||= f
@@ -240,11 +274,11 @@ filter.onclick = () => {
       ['project', 'By project'],
       ['folder', 'By folder'],
       ['connection', 'By connection'],
-      ['all', 'In one list'],
+      ['all', 'Recents'],
       ['workspace', 'By workspace'],
       ['agent', 'By agent']
     ]),
-    ...(byProject ? [sortProjects] : []),
+    ...(byProject ? [sortProjects, { label: 'New section…', run: () => void newSection() }] : []),
     {
       label: 'Sort chats by',
       children: ([['recent', 'Last updated'], ['created', 'Created'], ['name', 'Alphabetical']] as const).map(([value, label]) => ({
@@ -280,29 +314,35 @@ async function transcriptSearch(id: number, query: string, cursor?: string) {
   try {
     const result = await request('threads.search', { query, ...(cursor ? { cursor } : {}) })
     if (id !== searchId) return
+    if (!cursor || result.restarted) hits = new Set()
     for (const key of result.keys) hits.add(key)
     nextCursor = result.cursor
     searchNote = ''
   } catch (e) {
     if (id !== searchId) return
+    if (!cursor) hits = new Set()
     searchNote = message(e)
   }
+  searchPending = false
   draw()
 }
 function queryChanged() {
   clearTimeout(timer)
-  hits = new Set()
   nextCursor = undefined
   searchNote = ''
   limits.clear()
   groupLimit = 10
   const id = ++searchId,
     query = input.value.trim()
+  if (!query) hits = new Set()
+  searchPending = !!query && hits.size > 0
   draw()
+  // A new result set starts from its top match, as Sessions & History scrolls its list back up.
+  scrollTo({ top: 0 })
   if (query)
     timer = setTimeout(() => {
       void transcriptSearch(id, query)
-    }, 220)
+    }, 250)
 }
 function searchToggle(open: boolean) {
   box.hidden = !open
@@ -319,6 +359,22 @@ input.oninput = queryChanged
 document.querySelector<HTMLButtonElement>('#clear')!.onclick = () => searchToggle(false)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !pop.active && !box.hidden && !edit) searchToggle(false)
+})
+// As in Orca's Sessions & History (use-ai-vault-session-keyboard-navigation.ts): plain ↑ and ↓ move between rows,
+// Enter opens the focused one, and a held Enter does not open it again. Home and End reach the ends.
+const rowTargets = '.line > button.name, .more-rows'
+main.addEventListener('keydown', (e) => {
+  const at = e.target
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(at instanceof HTMLElement) || !at.matches(rowTargets)) return
+  if (e.key === 'Enter' && e.repeat) return e.preventDefault()
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+  const rows = Array.from(main.querySelectorAll<HTMLElement>(rowTargets))
+  const index = rows.indexOf(at)
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1
+    : Math.min(Math.max(index + (e.key === 'ArrowDown' ? 1 : -1), 0), rows.length - 1)
+  e.preventDefault()
+  rows[next]?.focus()
+  rows[next]?.scrollIntoView({ block: 'nearest' })
 })
 function actionButton(line: HTMLElement, label: string, menu: () => Entry[]) {
   const b = iconButton('more', 'Actions for ' + label, () => pop.open(b, menu()))
@@ -415,13 +471,14 @@ function menus(row: Row, parent: string): Entry[] {
     unread = rowPref('unread', g, t, p),
     archive = rowPref('archive', g, t, p),
     archived = isArchived(g, t, p)
-  const copy = (field: 'title' | 'session') => {
+  const copy = (field: 'title' | 'session' | 'path') => {
     void perform(async () => {
       warning = (await request('threads.copy', { key: t.key, field })).notice
     })
   }
   const copies: MenuItem[] = [{ label: 'Chat title', run: () => copy('title') }]
   if (t.nativeId || t.session) copies.push({ label: 'Session ID', run: () => copy('session') })
+  if (t.session && g.host === 'local') copies.push({ label: 'Transcript path', run: () => copy('path') })
   const entries: Entry[] = [
     { label: p[pin] ? 'Unpin' : 'Pin', run: () => setPref(pin, !p[pin]) },
     { label: 'Rename', run: () => retitle(row, 'rename', parent) },
@@ -443,6 +500,7 @@ function drawThread(row: Row, parent: string, depth: number, into: HTMLElement) 
   const line = el('div', 'line thread' + (isActive(t) ? ' current' : '') + (t.blocked ? ' blocked' : ''))
   line.dataset.row = JSON.stringify([parent, key])
   line.style.setProperty('--depth', String(depth))
+  if (!depth) line.classList.add('top')
   const select = button(
     '',
     'name',
@@ -510,9 +568,8 @@ function drawThread(row: Row, parent: string, depth: number, into: HTMLElement) 
     if (!state && t.observed)
       line.append(el('span', 'meta', t.state))
     if (p.times && t.time) {
-      const minutes = Math.max(0, Math.floor((Date.now() - t.time) / 60000))
-      const age = el('time', 'meta', minutes < 1 ? 'now' : minutes < 60 ? minutes + 'm'
-        : minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd')
+      const age = el('time', 'meta', formatAge(t.time))
+      age.dateTime = new Date(t.time).toISOString()
       age.title = new Date(t.time).toLocaleString()
       line.append(age)
     }
@@ -548,8 +605,65 @@ function projectMenu(g: Group): Entry[] {
     { label: prefs()[projectPin(g)] ? 'Unpin project' : 'Pin project', run: () => setPref(projectPin(g), !prefs()[projectPin(g)]) },
     null,
     { label: 'Move up', disabled: index <= 0, run: () => move(-1) },
-    { label: 'Move down', disabled: index < 0 || index === keys.length - 1, run: () => move(1) }
+    { label: 'Move down', disabled: index < 0 || index === keys.length - 1, run: () => move(1) },
+    null,
+    { label: 'Move to section', children: [
+      ...customSections(prefs()).map(c => ({ label: c.name, checked: prefs()[projectSection(g)] === c.id, run: () => setPref(projectSection(g), c.id) })),
+      ...(prefs()[projectSection(g)] ? [{ label: 'Remove from section', run: () => setPref(projectSection(g), '') }] : []),
+      { label: 'New section…', run: () => void newSection(g) }
+    ] }
   ]
+}
+// Sections the user creates, as in the Codex sidebar: named groups of projects with their own order.
+function saveSections(list: CustomSection[]) {
+  return put(customSectionsKey, JSON.stringify(list))
+}
+async function newSection(project?: Group) {
+  await perform(async () => {
+    const section = { id: newSessionId(), name: 'New section' }
+    await saveSections([...customSections(prefs()), section])
+    if (project) await put(projectSection(project), section.id)
+    renamingSection = section.id
+  })
+  main.querySelector<HTMLInputElement>('.section-name')?.select()
+}
+function sectionMenu(section: CustomSection): Entry[] {
+  const list = customSections(prefs()), index = list.findIndex(c => c.id === section.id)
+  const move = (delta: number) => {
+    const next = list.filter(c => c.id !== section.id)
+    next.splice(index + delta, 0, section)
+    void perform(() => saveSections(next))
+  }
+  return [
+    { label: 'Rename', run: () => { renamingSection = section.id; draw(); main.querySelector<HTMLInputElement>('.section-name')?.select() } },
+    { label: 'Move up', disabled: index <= 0, run: () => move(-1) },
+    { label: 'Move down', disabled: index === list.length - 1, run: () => move(1) },
+    null,
+    // Its projects go back to the main list.
+    { label: 'Delete section', run: () => void perform(() => saveSections(list.filter(c => c.id !== section.id))) }
+  ]
+}
+function sectionNameEditor(section: CustomSection) {
+  const name = el('input', 'section-name')
+  name.value = section.name
+  name.maxLength = 80
+  name.setAttribute('aria-label', 'Section name')
+  let done = false
+  const finish = (save: boolean) => {
+    if (done) return
+    done = true
+    renamingSection = undefined
+    const value = name.value.trim()
+    if (save && value && value !== section.name)
+      void perform(() => saveSections(customSections(prefs()).map(c => c.id === section.id ? { ...c, name: value } : c)))
+    else draw()
+  }
+  name.onkeydown = e => {
+    if (e.key === 'Enter') finish(true)
+    else if (e.key === 'Escape') { e.stopPropagation(); finish(false) }
+  }
+  name.onblur = () => finish(true)
+  return name
 }
 let dragging: { kind: string; id: string } | undefined
 /** Lets a row be dragged above or below its peers of the same kind, as in the Codex and T3 Code sidebars. */
@@ -600,9 +714,19 @@ function drawSection(s: Section, into: HTMLElement) {
     })
     title.setAttribute('aria-expanded', String(open))
     title.title = (open ? 'Collapse ' : 'Expand ') + s.label
-    title.append(
+    const custom = s.custom ? customSections(prefs()).find(c => c.id === s.custom) : undefined
+    if (custom && renamingSection === custom.id) {
+      line.append(sectionNameEditor(custom))
+      into.append(line)
+      return
+    }
+    // Pinned is a section like the user's own: plain muted text, no icon, and its rows sit unindented.
+    const head = custom || s.id === 'pinned'
+    if (head) line.classList.add('section-head')
+    if (head) title.append(el('span', '', s.label))
+    else title.append(
       icon(
-        s.id === 'pinned' || (g && prefs()[projectPin(g)])
+        g && prefs()[projectPin(g)]
           ? 'pin'
           : s.id.startsWith('connection:')
             ? 'host'
@@ -635,13 +759,14 @@ function drawSection(s: Section, into: HTMLElement) {
         if (pop.active) return pop.close(true)
         request('threads.agents', { key: g.key, ...where }).then(({ agents }) => {
           if (!agents.length) throw new Error('Install an agent that Orca can chat with first.')
-          if (add.isConnected) pop.open(add, agents.map(a => ({ label: a.default ? `${a.name} (default)` : a.name, icon: () => agentMark(a.id), run: () => create(a.id) })))
+          if (add.isConnected) pop.open(add, agents.map(a => ({ label: a.name + (a.surface === 'terminal' ? ' · Terminal' : '') + (a.default ? ' (default)' : ''), icon: () => agentMark(a.id), run: () => create(a.id) })))
         }).catch(e => { warning = message(e); draw() })
       })
       add.setAttribute('aria-haspopup', 'menu')
       line.append(add)
     }
-    if (g && s.depth === 0 && !s.workspace) {
+    if (custom) actionButton(line, s.label, () => sectionMenu(custom))
+    if (g && !s.workspace) {
       actionButton(line, s.label, () => projectMenu(g))
       if (!searching) reorderable(line, 'project', g.key, projectKeys, ids => saveOrder(projectOrder, ids))
     }
@@ -649,7 +774,7 @@ function drawSection(s: Section, into: HTMLElement) {
   }
   if (!open) return
   const limit = limits.get(s.id) ?? 8
-  for (const row of s.rows.slice(0, limit)) drawThread(row, s.id, s.depth + (s.label ? 1 : 0), into)
+  for (const row of s.rows.slice(0, limit)) drawThread(row, s.id, s.depth + (s.label && s.id !== 'pinned' ? 1 : 0), into)
   if (s.rows.length > limit)
     into.append(
       button('Show more', 'more-rows', () => {
@@ -660,12 +785,15 @@ function drawSection(s: Section, into: HTMLElement) {
 }
 function draw() {
   showStatus()
+  main.classList.toggle('stale', searchPending)
+  if (searchPending) main.setAttribute('aria-busy', 'true')
+  else main.removeAttribute('aria-busy')
   if (dragging || pop.active || (edit && main.querySelector('.editor')?.contains(document.activeElement))) return
   const list = sections(data.groups, prefs(), input.value, hits)
   projectSections = list
   const content = el('div')
   for (const section of list.slice(0, groupLimit)) drawSection(section, content)
-  if (!list.length) content.append(el('div', 'brief', loaded ? 'No matching threads' : 'Loading threads…'))
+  if (!list.length) content.append(placeholder())
   if (list.length > groupLimit)
     content.append(
       button('Show more groups', 'more-rows', () => {
@@ -704,4 +832,8 @@ orca.on('workspace.changed', () => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void refresh()
 })
+followSidebarColour()
+// Draw the loading rows at once; the first list can take seconds while Orca scans its history.
+draw()
+void request('threads.assets', undefined).then(reply => { marks = reply || {}; draw() }).catch(() => undefined)
 void refresh()
