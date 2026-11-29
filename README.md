@@ -1,6 +1,6 @@
 # Threadex
 
-A compact project and thread list for Orca’s right sidebar, in the style of the T3 Code, Codex and Claude desktop sidebars: projects, their named workspaces, and every conversation in them, with native chats, child threads, sorting, grouping and pins.
+A compact project and thread list for Orca’s right sidebar, in the style of the T3 Code, Codex and Claude desktop sidebars: projects, their named workspaces, and every conversation in them, with native chats, subthreads, sorting, grouping and pins.
 
 It lists Orca’s open chats together with the full local Agent Session History (Codex, Claude Code, Antigravity, Grok, OpenCode and the other agents Orca records), and opens any of them as a native Orca chat with one click.
 
@@ -8,7 +8,8 @@ It lists Orca’s open chats together with the full local Agent Session History 
 
 - Orca 1.4.278 or newer. Developed and tested on 1.4.278 to 1.4.282.
 - macOS. Linux paths are handled but untested. Windows is not supported, because the plugin talks to Orca over a Unix socket.
-- Python 3 at `/usr/bin/python3` (macOS installs it with the Xcode command line tools: `xcode-select --install`). The companion scripts use only the standard library.
+
+Nothing else needs installing: the plugin and the `threadex` command run on the Node runtime built into Orca.
 
 ## Install
 
@@ -35,7 +36,7 @@ Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 - **Pin** adds a shortcut to **Pinned** while keeping the thread in its project. Pinned threads can be dragged into order.
 - **Rename** changes the Orca chat title for a native local chat, and a sidebar-only title for a saved transcript.
 - **Mark as unread**, **Copy** (title or session ID) and **Archive** apply to Threadex only. Claude Code sessions archived in Claude Desktop start out archived here. Codex removes archived sessions from Agent Session History, so they do not appear.
-- **New child thread** starts a named chat under this one, in the same folder. Enter a task brief to start work immediately, or leave it empty for a blank chat.
+- **New subthread** starts a named chat under this one, in the same folder. Enter a task brief to start work immediately, or leave it empty for a blank chat.
 
 A project’s **⋯** offers **Pin project**, **Move up**, **Move down** and **Move to section**. As in the Codex sidebar, **New section…** (in the sidebar options or a project’s **Move to section**) creates a named section that holds projects; a section’s **⋯** renames, reorders or deletes it, and deleting returns its projects to the main list. **Organize sidebar → Recents** lists every thread in one chronological list. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
 
@@ -49,18 +50,18 @@ The magnifier searches titles and Orca’s local transcript index, as configured
 
 Named Orca workspaces appear under their project with their own **+**. They play the role of Codex desktop projects that share one folder: a Codex thread filed under a Codex project goes to the Orca workspace with the same name, and scheduled chats that Codex filed nowhere go to a workspace whose name starts with “Recurring”.
 
-## Child threads started by an agent
+## Subthreads started by an agent
 
-A parent agent can start a child chat with a brief, or suggest one for you to start. This needs the `orca-child-thread` command on the agent’s `PATH` and, for Claude Code and Codex, the skill that teaches agents to use it. From a checkout of this repository:
+A parent agent can start a subthread with a brief, or suggest one for you to start. This is off by default. To turn it on, open the sidebar options and choose **Let agents start subthreads**. Threadex then adds three links into its plugin folder and keeps them current across updates:
 
-```sh
-ln -s "$PWD/companion/orca-child-thread" ~/.local/bin/orca-child-thread
-ln -s "$PWD/companion/threadex" ~/.claude/skills/threadex
-```
+- `~/.local/bin/threadex`, the command agents run
+- `~/.agents/skills/threadex` (Codex) and `~/.claude/skills/threadex` (Claude Code), the skill that tells agents how to use it
 
-Then ask the parent agent to “start a child thread to review the tests”, or to “suggest a child task”. A suggestion appears under the parent: click its title to read the brief, **Start** to launch it, or **×** to dismiss it. If Orca refuses a launch, **×** beside **Retry start** removes the task; a chat Orca did create stays under its parent.
+Anything you already have at one of those paths is left alone. Turning the option off removes the links again.
 
-`orca-child-thread new` and `suggest` accept `--agent` and `--model` for a particular reviewer, for example `orca-child-thread new --title "Review the sidebar" --agent claude --prompt "Check the sidebar against its requirements."`. The child receives only its brief; parent and child share the folder, not the conversation.
+Then ask the parent agent to “start a subthread to review the tests”, or to “suggest a subthread”. A suggestion appears under the parent: click its title to read the brief, **Start** to launch it, or **×** to dismiss it. If Orca refuses a launch, **×** beside **Retry start** removes the task; a chat Orca did create stays under its parent.
+
+`threadex new` and `suggest` accept `--agent` and `--model` for a particular reviewer, for example `threadex new --title "Review the sidebar" --agent claude --prompt "Check the sidebar against its requirements."`. The subthread receives only its brief; parent and subthread share the folder, not the conversation.
 
 Subagents that Orca reports inside a chat appear under it with their last reported status.
 
@@ -70,7 +71,7 @@ Threadex runs as a trusted worker with your user account’s access. It makes no
 
 Through Orca’s plugin API it reads your projects, workspaces and agent status, and shows workspaces.
 
-Orca’s plugin API has no calls for native chats or the full history listing yet. For those, the companion scripts in `companion/` call Orca’s local runtime socket with the session token Orca writes to `orca-runtime.json`, as Orca’s own CLI does. They list Agent Session History, open chat tabs and automations, and create, reveal and select native chats. These runtime methods are not a published interface and can change between Orca versions.
+Orca’s plugin API has no calls for native chats or the full history listing yet. For those, the worker calls Orca’s local runtime socket with the session token Orca writes to `orca-runtime.json`, as Orca’s own CLI does. It lists Agent Session History, open chat tabs and automations, and create, reveal and select native chats. These runtime methods are not a published interface and can change between Orca versions.
 
 It reads, and never modifies, these files that belong to other apps:
 
@@ -80,7 +81,8 @@ It reads, and never modifies, these files that belong to other apps:
 
 It writes:
 
-- its own database of child links, pins and view preferences, at `~/Library/Application Support/Threadex/library.sqlite3` (shared with the `orca-child-thread` command);
+- its own database of subthread links, pins and view preferences, at `~/Library/Application Support/Threadex/library.sqlite3` (`$XDG_CONFIG_HOME/Threadex` or `~/.config/Threadex` on Linux), shared with the `threadex` command;
+- with **Let agents start subthreads** on, the path of Orca’s executable in `runtime` beside that database, which the `threadex` command runs in Node mode;
 - in Orca: new chats, a chat’s title when you rename it, and a folder project the first time you open a conversation recorded in an unregistered folder.
 
 ## Limitations
@@ -94,7 +96,6 @@ It writes:
 ```sh
 orca plugin types .                              # writes .orca/types for the TypeScript check
 orca plugin test . && orca plugin check . && orca plugin validate .
-python3 -B -m unittest discover -s companion     # companion scripts
 node --test test/*browser.cjs                    # panel in Chromium
 ```
 
@@ -106,7 +107,11 @@ The browser tests need `typescript` and `playwright-core` resolvable by Node and
 | `src/model.ts` | `groupThreads`: places live chats and history into projects and workspaces |
 | `src/navigation.ts` | Sections, sorting, pins and archive filters |
 | `src/sidebar.ts`, `src/sidebar-menu.ts`, `src/panel.*` | The panel |
-| `src/cli.ts` | Runs the Orca CLI and the companion scripts |
-| `companion/` | Python: runtime calls, history listing, schedules, and the `orca-child-thread` command and skill |
+| `src/runtime.ts` | Orca runtime socket calls, data folders and the library database |
+| `src/history.ts`, `src/schedules.ts` | Agent Session History listing, open tabs, schedules and the read-only extras |
+| `src/open-chat.ts` | Opens, resumes and selects native chats |
+| `src/library.ts`, `src/command.ts` | Subthreads, pins and preferences; the `threadex` command |
+| `src/cli.ts` | Runs the Orca CLI |
+| `companion/` | The `threadex` command's launcher (`threadex-cli`, run with Orca's executable in Node mode) and the skill |
 
 [ORCA-SYNC.md](ORCA-SYNC.md) lists what Threadex copies from Orca and the Orca internals it calls, for updating after an Orca release.

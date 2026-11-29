@@ -303,6 +303,16 @@ filter.onclick = () => {
       ]
     },
     {
+      label: 'Let agents start subthreads',
+      checked: !!prefs().subthreads,
+      checkType: 'checkbox',
+      run: () => void perform(async () => {
+        const enable = !prefs().subthreads
+        warning = (await request('threads.subthreads', { enable })).notice
+        data.prefs = { ...prefs(), subthreads: enable }
+      })
+    },
+    {
       label: 'Refresh',
       run: () => {
         void refresh(true)
@@ -397,7 +407,7 @@ function editor(row: Row) {
   name.required = true
   name.maxLength = 160
   name.value = draft.title
-  name.placeholder = draft.mode === 'child' ? 'Child thread title' : 'Chat title'
+  name.placeholder = draft.mode === 'child' ? 'Subthread title' : 'Chat title'
   name.setAttribute('aria-label', name.placeholder)
   name.oninput = () => {
     draft.title = name.value
@@ -486,7 +496,7 @@ function menus(row: Row, parent: string): Entry[] {
   ]
   entries.push({ label: 'Copy', children: copies })
   if (g.host === 'local' && t.workspace)
-    entries.push({ label: 'New child thread', run: () => retitle(row, 'child', parent) })
+    entries.push({ label: 'New subthread', run: () => retitle(row, 'child', parent) })
   entries.push(null, {
     label: archived ? 'Unarchive' : 'Archive',
     run: () => setPref(archive, !archived)

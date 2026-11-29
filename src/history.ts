@@ -1,4 +1,9 @@
-import { companion } from './cli'
+import { createHash } from 'node:crypto'
+import { open, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { adoptedSession, selector } from './open-chat'
+import { appData, call, type Rpc } from './runtime'
+import { codexHome, RANK, readMarks, type Marks } from './schedules'
 import type { History, NativeTab, Schedule } from './model'
 
 export type Catalog = { sessions: History[]; partial?: boolean; scheduledChats?: Record<string, Schedule>
@@ -6,11 +11,177 @@ export type Catalog = { sessions: History[]; partial?: boolean; scheduledChats?:
   chatAgents?: string[]; launchSettings?: LaunchSettings }
 export interface LaunchSettings { defaultTuiAgent?: string | null; disabledTuiAgents?: string[]; agentDefaultSurface?: string; nativeChatProviders?: Record<string, boolean> }
 
-export function readCatalog(force = false): Promise<Catalog> {
-  return companion('session-history.py', force ? ['--refresh'] : [], 'Orca’s full session history could not be read.')
+/** Runs `work` over `items` with at most `limit` in flight, keeping their order. */
+async function pooled<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  const lane = async () => { while (next < items.length) { const i = next++; results[i] = await work(items[i]) } }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane))
+  return results
 }
 
-export function readOpenTabs(workspaces: string[]): Promise<{ tabs: NativeTab[]; partial: boolean }> {
-  if (!workspaces.length) return Promise.resolve({ tabs: [], partial: false })
-  return companion('session-history.py', ['tabs'], 'Open chat tabs could not be read.', { stdin: JSON.stringify(workspaces), timeout: 30000 })
+/** The agent-session tabs open in each workspace, read through Orca's runtime. */
+export async function readOpenTabs(workspaces: string[], rpc: Rpc = call): Promise<{ tabs: NativeTab[]; partial: boolean }> {
+  const results = await pooled(workspaces, 4, async workspace => {
+    try {
+      const result = await rpc('session.tabs.list', { worktree: selector(workspace) }, { timeout: 30000 })
+      const tabs: NativeTab[] = []
+      for (const t of result.tabs) {
+        if (t.type !== 'agent-session') continue
+        const status = t.chatStatus || {}
+        if (typeof t.sessionId !== 'string' || typeof t.agent !== 'string') throw new Error('Unexpected tab')
+        const tab: NativeTab = { workspace, sessionId: t.sessionId, agent: t.agent, title: t.title || t.agent,
+          state: status.state || 'open', updatedAt: status.updatedAt || 0 }
+        let outcome = status.mainAgent?.outcome
+        if (status.interrupted && (!outcome || outcome === 'success')) outcome = 'interruption'
+        if (outcome) tab.outcome = outcome
+        tabs.push(tab)
+      }
+      return tabs
+    } catch {
+      return undefined
+    }
+  })
+  return { tabs: results.flatMap(r => r ?? []), partial: results.includes(undefined) }
+}
+
+const millis = (timestamp?: string | null) => {
+  const time = timestamp ? Date.parse(timestamp) : NaN
+  return Number.isNaN(time) ? 0 : time
+}
+
+/** Claude Code sessions archived in Claude Desktop, by CLI session ID. The newest desktop record wins. */
+export async function claudeArchived(folder = join(appData('Claude'), 'claude-code-sessions')): Promise<Set<string>> {
+  const list = (path: string) => readdir(path, { withFileTypes: true }).catch(() => [])
+  const files: string[] = []
+  for (const account of await list(folder)) {
+    if (!account.isDirectory()) continue
+    for (const org of await list(join(folder, account.name))) {
+      if (!org.isDirectory()) continue
+      for (const file of await list(join(folder, account.name, org.name))) {
+        if (file.name.endsWith('.json')) files.push(join(folder, account.name, org.name, file.name))
+      }
+    }
+  }
+  const latest = new Map<string, [number, boolean]>()
+  for (const record of await pooled(files, 16, path => readFile(path, 'utf8').then(JSON.parse).catch(() => undefined))) {
+    const session = record?.cliSessionId, when = record?.lastActivityAt || 0
+    if (session && when >= (latest.get(session)?.[0] ?? -1)) latest.set(session, [when, !!record.isArchived])
+  }
+  return new Set([...latest].filter(([, [, archived]]) => archived).map(([session]) => session))
+}
+
+/** Codex desktop's project name for each thread it filed under a project, by Codex session ID. */
+export async function codexProjects(state = join(codexHome(), '.codex-global-state.json')): Promise<Record<string, string>> {
+  let data: any
+  try { data = JSON.parse(await readFile(state, 'utf8')) } catch { return {} }
+  const names: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries<any>(data?.['local-projects'] || {})) names[key] = value?.name
+  const result: Record<string, string> = {}
+  for (const [thread, entry] of Object.entries<any>(data?.['thread-project-assignments'] || {})) {
+    const name = entry && typeof entry === 'object' && names[entry.projectId]
+    if (name) result[thread] = name
+  }
+  return result
+}
+
+/** The folder a Codex conversation started in. Resuming it elsewhere moves Orca's reported folder, not this. */
+export async function startFolder(path: string): Promise<string | undefined> {
+  let file
+  try {
+    file = await open(path, 'r')
+    const chunks: Buffer[] = []
+    const chunk = Buffer.alloc(65536)
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, null)
+      const end = chunk.subarray(0, bytesRead).indexOf(10)
+      chunks.push(Buffer.from(chunk.subarray(0, end >= 0 ? end : bytesRead)))
+      if (end >= 0 || !bytesRead) break
+    }
+    const first = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const cwd = first?.type === 'session_meta' ? first.payload?.cwd : undefined
+    return typeof cwd === 'string' && cwd ? cwd : undefined
+  } catch {
+    return undefined
+  } finally {
+    await file?.close()
+  }
+}
+
+export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string> }
+
+/** The rows of `aiVault.listSessions` worth reading a Codex start folder for. */
+const needsStartFolder = (row: any) => row.agent === 'codex' && row.structuredSession?.workspaceId && String(row.filePath || '').endsWith('.jsonl')
+
+/** Sidebar records from Orca's Agent Session History listing and the read-only extras. */
+export function project(result: any, extras: Extras = {}): Catalog {
+  if (result.cancelled) throw new Error('Orca cancelled its session history scan.')
+  const records = new Map<string, History>()
+  const { codexMarks = {}, nativeMarks = {}, archivedClaude = new Set(), codexProjectNames = {}, startFolders = new Map() } = extras
+  for (const row of result.sessions) {
+    const identity: string = row.id
+    // Resuming or switching accounts rewrites transcript files, so their file time moves without any new
+    // message. The newest previewed message is the conversation's real last activity.
+    const said = (row.previewMessages || []).filter((m: any) => m.timestamp).map((m: any) => millis(m.timestamp))
+    const updated = said.length ? Math.max(...said) : millis(row.updatedAt || row.modifiedAt || row.createdAt)
+    if (records.has(identity) && updated <= records.get(identity)!.updatedAt) continue
+    const owner = row.structuredSession || {}
+    const record: History = { sessionId: row.sessionId, historyId: identity, sourceKey: createHash('sha256').update(identity).digest('hex'),
+      agent: row.agent, title: row.title || row.agent, hostId: row.executionHostId || 'local', updatedAt: updated,
+      cwd: row.cwd ?? null, cwdAliases: row.cwdAliases || [], filePath: row.filePath ?? null, codexHome: row.codexHome ?? null,
+      workspaceId: owner.workspaceId ?? null, nativeId: owner.sessionId ?? null,
+      createdAt: millis(row.createdAt) || updated, adoptId: adoptedSession(identity) }
+    records.set(identity, record)
+    // Orca refuses to resume a transcript without a single turn (isAiVaultSessionResumableContent).
+    if (!row.messageCount && !(row.previewMessages || []).some((m: any) => m.role === 'user' || m.role === 'assistant')) record.empty = true
+    const started = needsStartFolder(row) && startFolders.get(row.filePath)
+    if (started) record.startCwd = started
+    if (row.agent === 'codex' && codexProjectNames[row.sessionId]) record.codexProject = codexProjectNames[row.sessionId]
+    if (row.agent === 'claude' && archivedClaude.has(row.sessionId)) record.archived = true
+    if (record.hostId === 'local') {
+      let schedule: Schedule | undefined = nativeMarks[owner.sessionId]
+      if (row.agent === 'codex') {
+        const codexSchedule = codexMarks[row.sessionId]
+        if (codexSchedule && RANK[codexSchedule] > (schedule ? RANK[schedule] : -1)) schedule = codexSchedule
+      }
+      if (schedule) record.schedule = schedule
+    }
+  }
+  return { sessions: [...records.values()], partial: filled(result.issues), scheduledChats: nativeMarks }
+}
+
+/** Whether Orca reported anything: empty lists and objects count as nothing. */
+const filled = (value: unknown) => Array.isArray(value) ? value.length > 0
+  : value && typeof value === 'object' ? Object.keys(value).length > 0 : !!value
+
+const LAUNCH_SETTINGS = ['defaultTuiAgent', 'disabledTuiAgents', 'agentDefaultSurface', 'nativeChatProviders'] as const
+
+/** What the + picker needs to build Orca's own new-agent menu: the agents Orca can start a chat with and the
+ * launch settings that menu reads (buildNewTabAgentMenuRows in Orca's agent-launch-picker-rows.ts). */
+export async function chatAgents(rpc: Rpc = call): Promise<Pick<Catalog, 'chatAgents' | 'launchSettings'>> {
+  const result: Pick<Catalog, 'chatAgents' | 'launchSettings'> = {}
+  try {
+    result.chatAgents = ((await rpc('agentSession.agents', {})).agents || []).map((row: any) => row.agent)
+    const reply = await rpc('settings.get', {})
+    const settings = reply.settings ?? reply
+    const launch: Record<string, unknown> = {}
+    for (const key of LAUNCH_SETTINGS) if (settings[key] != null) launch[key] = settings[key]
+    result.launchSettings = launch as LaunchSettings
+  } catch { /* an older Orca without these methods */ }
+  return result
+}
+
+/** The full Agent Session History listing with schedules, archive flags and Codex project names. */
+export async function readCatalog(force = false, rpc: Rpc = call): Promise<Catalog> {
+  try {
+    const [listing, marks, archived, names, agents] = await Promise.all([
+      rpc('aiVault.listSessions', { unlimited: true, includeAntigravityIdeSessions: true, force }),
+      readMarks(rpc), claudeArchived(), codexProjects(), chatAgents(rpc)])
+    const paths: string[] = [...new Set<string>(listing.sessions.filter(needsStartFolder).map((row: any) => row.filePath))]
+    const folders = await pooled(paths, 16, startFolder)
+    const startFolders = new Map(paths.flatMap((path, i) => folders[i] ? [[path, folders[i]!] as const] : []))
+    return { ...project(listing, { codexMarks: marks.codex, nativeMarks: marks.native, archivedClaude: archived, codexProjectNames: names, startFolders }), ...agents }
+  } catch {
+    throw new Error('Orca’s full session history could not be read.')
+  }
 }

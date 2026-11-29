@@ -3,15 +3,17 @@ import { library, type Library } from './library'
 import { readCatalog, readOpenTabs, type Catalog } from './history'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { copyText, openNativeChat, runOrca } from './cli'
+import { copyText, runOrca } from './cli'
+import { openNativeChat } from './open-chat'
 import { launchMenu } from './launch-menu'
 import { orcaAssets } from './orca-assets'
+import { setupSubthreads } from './subthreads'
 import { addSchedule, groupThreads, reference, type Group, type History, type LiveWorkspace, type Snapshot, type Thread } from './model'
 
 type Inventory = { worktrees: LiveWorkspace[]; truncated?: boolean }
 type Installed = { agents: { id: string; name: string; default?: boolean }[] }
 
-export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library, historySource = readCatalog, direct = openNativeChat, tabSource = readOpenTabs) {
+export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library, historySource = readCatalog, direct = openNativeChat, tabSource = readOpenTabs, subthreads = setupSubthreads) {
   let snapshot: Snapshot = { groups: [], notices: [] }
   let loading: Promise<Page> | undefined
   let acting = false
@@ -277,6 +279,15 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     }
     throw new Error('Refresh to locate the parent thread.')
   }))
+  orca.panels.handle('threads.subthreads', async ({ enable }) => {
+    const skipped = await subthreads(enable)
+    ownWrite = Date.now()
+    await store.set('subthreads', enable)
+    snapshot.prefs = { ...snapshot.prefs, subthreads: enable }
+    return { notice: skipped.length ? `Left ${skipped.join(' and ')} as they were: something else is already there.` : '' }
+  })
+  // Keep the links pointing at this copy of the plugin after an update moves it.
+  void store.read().then(l => { if (l.prefs.subthreads) return subthreads(true) }).catch(() => undefined)
   let pending: ReturnType<typeof setTimeout> | undefined
   const changed = () => {
     if (!pending) pending = setTimeout(() => {

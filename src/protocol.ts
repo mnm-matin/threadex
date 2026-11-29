@@ -9,6 +9,7 @@ declare module 'orca' {
     'threads.rename': { input: { key: string; title: string }; output: { notice: string } }
     'threads.child': { input: { key: string; title: string; prompt?: string }; output: { notice: string } }
     'threads.task': { input: { key: string; action: 'start' | 'dismiss' | 'brief' }; output: { notice?: string; brief?: string } }
+    'threads.subthreads': { input: { enable: boolean }; output: { notice: string } }
     'threads.pref': { input: { key: string; value: string | boolean }; output: { notice: string } }
     'threads.open': { input: { key: string }; output: { notice: string; sessionId?: string } }
     'threads.new': { input: { key: string; sessionId: string; workspace?: string; agent?: string }; output: { notice: string } }

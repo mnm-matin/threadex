@@ -79,6 +79,15 @@ test('pinned threads keep a dragged order', () => {
   assert.deepEqual(sections(gs, p, '')[0].rows.map(r => r.t.key), [b.key, a.key])
 })
 
+test('a pinned thread keeps its subthreads under it in Pinned', () => {
+  const gs = groupThreads(projects, workspaces, [live], history), g = gs[0]
+  const [a, b] = g.threads
+  const linked = [{ ...g, threads: [a, { ...b, parentKey: a.key }] }]
+  const [pinned] = sections(linked, { [threadPin(g, a, {})]: true }, '')
+  assert.equal(pinned.id, 'pinned')
+  assert.deepEqual(pinned.rows.map(r => [r.t.key, r.children.map(c => c.t.key)]), [[a.key, [b.key]]])
+})
+
 test('ages step like Orca’s Sessions & History: minutes, hours, days, months, years', () => {
   const now = Date.UTC(2026, 10, 29), minute = 60000, day = 1440 * minute
   assert.deepEqual([30000, 5 * minute, 90 * minute, 3 * day, 45 * day, 400 * day, -minute].map(ago => formatAge(now - ago, now)),

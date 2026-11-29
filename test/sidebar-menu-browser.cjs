@@ -100,6 +100,8 @@ test('keyboard submenu navigation and regrouping preserve a pinned thread', asyn
   await press('Enter')
   await press('End')
   await press('ArrowUp')
+  await assertFocused(page.getByRole('menuitemcheckbox', { name: 'Let agents start subthreads' }))
+  await press('ArrowUp')
   await assertFocused(item('Display'))
   await press('ArrowRight')
   await assertFocused(page.getByRole('menuitemcheckbox', { name: 'Show timestamps' }))

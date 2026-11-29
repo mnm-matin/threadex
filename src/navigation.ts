@@ -197,10 +197,11 @@ export function sections(groups: Group[], prefs: Prefs, query: string, hits: Rea
   }) }))
   const result = grouped(visible, prefs, query, hits).filter(s => !archived && !unread || s.rows.length)
   const pins: Row[] = []
+  // A pinned thread keeps its subthreads under it. A subthread pinned on its own shows separately.
   function collect(rows: Row[]) {
     for (const row of rows) {
-      if (prefs[threadPin(row.g, row.t, prefs)]) pins.push({ ...row, children: [] })
-      collect(row.children)
+      if (prefs[threadPin(row.g, row.t, prefs)]) pins.push(row)
+      else collect(row.children)
     }
   }
   for (const section of result) collect(section.rows)

@@ -31,7 +31,7 @@ These are in `src/orca-assets.ts`, and its test fails if Orca moves them.
 
 ## Orca internals we call (not the plugin API)
 
-These are runtime socket methods with no stability promise:
+These are runtime socket methods with no stability promise (called from `src/runtime.ts`, using the request framing of Orca's CLI):
 
 - `aiVault.listSessions`
 - `aiVault.prepareSessionResume`
@@ -47,7 +47,13 @@ These are runtime socket methods with no stability promise:
 
 We also call these Orca CLI commands: `agent installed`, `chat rename`, `repo add`, `worktree create`, `worktree ps` and `search`.
 
+## Orca's built-in Node runtime
+
+The worker and the `threadex` command rely on the Node version inside Orca's Electron (24.22 in Orca 1.4.282): `node:sqlite` with `readOnly` and `timeout`, `module.registerHooks` and TypeScript type stripping (the command loads `src/command.ts` directly, so the files it imports must use only erasable TypeScript syntax and `import type` for types). `companion/threadex-cli` starts Orca's executable with `ELECTRON_RUN_AS_NODE=1`, as Orca's own CLI does.
+
 ## Read-only data outside Orca
+
+Orca reads none of these. Its Automations tab lists only Orca's own automations and OpenClaw jobs (`src/main/automations/external-managers/external-manager-discovery.ts`). If Orca starts reading one of them, use Orca's version instead.
 
 - `~/.codex`:
   - the first line of each rollout file

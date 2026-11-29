@@ -1,0 +1,33 @@
+#!/bin/sh
+# The `threadex` command agents run. It starts src/command.ts with Orca's own executable in Node mode, so it
+# needs no separately installed runtime. The Threadex worker records that executable each time it starts.
+set -e
+self=$0
+# ~/.local/bin/threadex links here: follow it to this copy of the plugin.
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+here=$(cd "$(dirname "$self")" && pwd)
+case $(uname -s) in
+  Darwin) data="$HOME/Library/Application Support/Threadex" ;;
+  *) data="${XDG_CONFIG_HOME:-$HOME/.config}/Threadex" ;;
+esac
+runtime=
+if [ -r "$data/runtime" ]; then runtime=$(cat "$data/runtime"); fi
+# Before the worker has recorded it: the Orca app beside the CLI this chat names, then Node on PATH.
+if [ ! -x "$runtime" ]; then
+  case ${ORCA_CLI_COMMAND:-} in
+    */Contents/Resources/bin/*) runtime="${ORCA_CLI_COMMAND%%/Contents/Resources/bin/*}/Contents/MacOS/Orca" ;;
+  esac
+fi
+if [ ! -x "$runtime" ]; then runtime=$(command -v node || true); fi
+if [ -z "$runtime" ]; then
+  echo 'threadex: Orca was not found. Open Threadex in Orca once, then try again.' >&2
+  exit 1
+fi
+unset NODE_OPTIONS
+ELECTRON_RUN_AS_NODE=1 exec "$runtime" --disable-warning=ExperimentalWarning "$here/command.mjs" "$@"
