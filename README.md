@@ -1,6 +1,6 @@
 # Threadex
 
-**Love how Codex manages projects and threads, or miss it in Orca?** Threadex brings it to Orca's right sidebar: projects, their threads, pins and sections, for every coding agent Orca supports.
+**Love how the Codex and Claude Code apps manage projects and threads, or miss it in Orca?** Threadex brings it to Orca's right sidebar: projects, their threads, pins and sections, for every coding agent Orca supports.
 
 <table>
 <tr>
@@ -18,17 +18,17 @@
 - **Every agent in one list.** Codex, Claude Code, Antigravity, Grok, OpenCode and the rest, live chats and past sessions, sorted by project.
 - **One click to continue.** Any conversation opens as an Orca chat in its project, or jumps to its tab if it's already open.
 - **Status at a glance.** Working, waiting for you, unread, scheduled.
-- **Organized like Codex.** Pinned, your own sections, Recents, search across transcripts. Codex projects and schedules carry over.
+- **Organized like Codex and Claude Code.** Pinned, your own sections, Recents, search across transcripts. Codex projects and schedules, and Claude Code archives, carry over.
 - **Subthreads.** Nest a side task under a thread, or let your agent start one.
 
 ## How it differs from Sessions & History
 
-Orca's Sessions & History is a searchable record of past agent sessions, grouped by project, folder, workspace, host or agent. Threadex uses that same record and Orca's own resume path, and adds the Codex-style layer on top:
+Orca's Sessions & History is a searchable record of past agent sessions, grouped by project, folder, workspace, host or agent. Threadex uses that same record and Orca's own resume path, and adds the Codex and Claude Code style layer on top:
 
 - your open Orca chats with their live status (working, waiting for you, unread) in the same list as past sessions
 - pins, your own sections, manual project order, renames and archive
 - subthreads nested under the thread they came from
-- **+** on a project to start a new chat there, and Codex projects and schedules carried over
+- **+** on a project to start a new chat there, with Codex projects and schedules and Claude Code archives carried over
 
 Local only: no network requests, other apps' files are only read, and no Git branches or worktrees are created.
 
@@ -36,7 +36,7 @@ Local only: no network requests, other apps' files are only read, and no Git bra
 
 Orca 1.4.278 or newer, on macOS. In Orca: **Settings → Plugins → Add plugin → From a Git URL…** and paste `https://github.com/mnm-matin/threadex`.
 
-An independent plugin, not made by OpenAI or the Orca team. MIT licensed.
+An independent plugin, not made by OpenAI, Anthropic or the Orca team. MIT licensed.
 
 <details>
 <summary><strong>For agents</strong>: detailed behaviour, data access, and development</summary>
