@@ -10,7 +10,7 @@ Keep this file up to date: add an entry whenever we copy something from Orca or 
 
 These are in `src/orca-assets.ts`, and its test fails if Orca moves them.
 
-- Agent icons (`AgentIcon`), agent names and the agent order (`TUI_AGENT_AUTO_PICK_ORDER`)
+- Agent icons (`AgentIcon`), agent names and the agent order (`TUI_AGENT_AUTO_PICK_ORDER`). Icons drawn by components are rebuilt by reading their compiled JSX as text (`readIcon`), never by running Orca's code. It understands the forms Orca uses today: `(0,p.jsx)` / `jsxs` calls with literal attributes, the `size` default, the `letter` prop, `useId()` (also `y.useId()` and `.replace(/:/g,'')`) and template strings. After an update, check that the test still finds every icon; an icon it can't read falls back to Orca's letter icon. Remove this once Orca gives plugins agent icons directly.
 - Which history rows a chat can take over (`CLI_CONVERSATION_ADOPTING_AGENTS`)
 
 ## Copied from Orca's source

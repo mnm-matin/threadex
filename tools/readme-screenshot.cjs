@@ -79,7 +79,7 @@ const prefs = {
 
 ;(async () => {
   const { orcaAssets } = await import(path.join(src, 'orca-assets.ts'))
-  const { chatAdopters, ...marks } = orcaAssets(ORCA_ASSETS)
+  const { chatAdopters, unreadable, ...marks } = orcaAssets(ORCA_ASSETS)
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true
   })
