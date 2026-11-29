@@ -1,6 +1,6 @@
 # Threadex
 
-**A Codex-style sidebar for Orca.** Projects, their threads, pins and sections, in Orca's right sidebar, for every coding agent Orca supports.
+**Love how Codex manages projects and threads, or miss it in Orca?** Threadex brings it to Orca's right sidebar: projects, their threads, pins and sections, for every coding agent Orca supports.
 
 <table>
 <tr>
@@ -20,6 +20,15 @@
 - **Status at a glance.** Working, waiting for you, unread, scheduled.
 - **Organized like Codex.** Pinned, your own sections, Recents, search across transcripts. Codex projects and schedules carry over.
 - **Subthreads.** Nest a side task under a thread, or let your agent start one.
+
+## How it differs from Sessions & History
+
+Orca's Sessions & History is a searchable record of past agent sessions, grouped by project, folder, workspace, host or agent. Threadex uses that same record and Orca's own resume path, and adds the Codex-style layer on top:
+
+- your open Orca chats with their live status (working, waiting for you, unread) in the same list as past sessions
+- pins, your own sections, manual project order, renames and archive
+- subthreads nested under the thread they came from
+- **+** on a project to start a new chat there, and Codex projects and schedules carried over
 
 Local only: no network requests, other apps' files are only read, and no Git branches or worktrees are created.
 
