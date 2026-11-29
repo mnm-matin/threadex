@@ -1,25 +1,54 @@
 # Threadex
 
-A compact project and thread list for Orca’s right sidebar, in the style of the T3 Code, Codex and Claude desktop sidebars: projects, their named workspaces, and every conversation in them, with native chats, subthreads, sorting, grouping and pins.
+**Every agent conversation you have, sorted by project, in Orca's sidebar.**
 
-It lists Orca’s open chats together with the full local Agent Session History (Codex, Claude Code, Antigravity, Grok, OpenCode and the other agents Orca records), and opens any of them as a native Orca chat with one click.
+<p align="center"><img src="docs/screenshot.png" width="340" alt="Threadex in Orca's right sidebar with demo projects: pinned threads, a Client work section, a running thread with two subthreads, and conversations from Claude Code, Codex, OpenCode, Antigravity and Grok."></p>
 
-## Requirements
+If you work with more than one coding agent, your conversations end up scattered: some in Codex, some in Claude Code, some open as Orca chats, most buried in history files. Threadex puts all of them in one list, grouped under the project they belong to, the way the Codex and Claude desktop apps show their own threads. Click any conversation, old or running, and it opens as an Orca chat in the right place.
 
-- Orca 1.4.278 or newer. Developed and tested on 1.4.278 to 1.4.282.
-- macOS. Linux paths are handled but untested. Windows is not supported, because the plugin talks to Orca over a Unix socket.
+## What you get
 
-Nothing else needs installing: the plugin and the `threadex` command run on the Node runtime built into Orca.
+- **One list for all your agents.** Codex, Claude Code, Antigravity, Grok, OpenCode and every other agent Orca records, live chats and past sessions together. You stop remembering which app a conversation was in.
+- **Pick up any conversation in one click.** A session from last month opens as a native Orca chat in its project folder, ready to continue. If it's already open, Threadex takes you to its tab.
+- **See what needs you.** Each thread shows whether its agent is working, waiting for you or stuck, and finished chats you haven't looked at get an unread dot. Scheduled chats carry a small clock.
+- **Organize it your way.** Pin threads, group projects into named sections, drag projects into order, or switch to one chronological Recents list. Search covers titles and full transcripts.
+- **Break work into subthreads.** Start a named chat under the current one for a side task or a review, and it stays nested under its parent. You can also let your agents start or suggest subthreads themselves.
+- **Your Codex and Claude setup comes along.** Threads you filed under Codex desktop projects land in the matching Orca workspace, Codex scheduled tasks show their clock, and sessions you archived in Claude Desktop start out archived.
+
+Threadex is local. It makes no network requests, never changes another app's files, and never creates Git branches or worktrees.
 
 ## Install
 
-```sh
-orca plugin install <path-or-repository>
+You need Orca 1.4.278 or newer, on macOS. Linux should work but is untested; Windows isn't supported yet.
+
+In Orca, open **Settings → Plugins → Add plugin → From a Git URL…**, paste
+
+```
+https://github.com/mnm-matin/threadex
 ```
 
-Orca lists the access the plugin asks for and prints the command to approve it. Then open **Threadex** in the right sidebar, or run `orca plugin open <publisher>.threadex`.
+and choose **Install**. Orca shows what the plugin can access before you approve it. Then open **Threadex** from the right sidebar.
 
-## Using the sidebar
+## A quick tour
+
+- **+** on a project starts a new chat there, with the same agent picker as Orca's own.
+- **⋯** on a thread (or right-click) pins, renames, archives, marks it unread or starts a subthread.
+- **⋯** on a project pins it, moves it, or puts it in a section.
+- The three-line button changes how the list is grouped, sorted and filtered.
+- To let agents start subthreads, open that menu and turn on **Let agents start subthreads**. Then ask an agent to "start a subthread to review the tests".
+
+## Good to know
+
+- Conversations from SSH or paired machines are listed, but open only on the computer that recorded them.
+- Orca keeps one chat per conversation, so a conversation always opens in the workspace where Orca already holds its chat.
+- Threadex relies on some Orca internals that aren't a published interface yet, so an Orca update can occasionally break something until Threadex catches up.
+
+MIT licensed.
+
+<details>
+<summary><strong>For agents</strong>: detailed behaviour, data access, and development</summary>
+
+### Using the sidebar
 
 Click a project to fold it. **+** on a project or workspace opens an agent picker like Orca’s own, with the installed agents Orca can chat with and Orca’s default first; the new chat starts in that project’s existing folder. Threadex never creates a Git branch or worktree.
 
@@ -29,7 +58,7 @@ Each row starts with the agent’s mark, read from the installed Orca so it matc
 
 A spinning arc means **Working**, a speech bubble means **Waiting for input**, and a warning triangle means **Needs attention**, **Failed** or **Stopped**. Completed children show a check. A chat that finishes while you are elsewhere gets an unread dot until you open it. A small clock marks a scheduled conversation; hover it to see **Scheduled task attached**, **Scheduled task paused** or **Scheduled task run**.
 
-### Thread and project actions
+#### Thread and project actions
 
 Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 
@@ -40,17 +69,17 @@ Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 
 A project’s **⋯** offers **Pin project**, **Move up**, **Move down** and **Move to section**. As in the Codex sidebar, **New section…** (in the sidebar options or a project’s **Move to section**) creates a named section that holds projects; a section’s **⋯** renames, reorders or deletes it, and deleting returns its projects to the main list. **Organize sidebar → Recents** lists every thread in one chronological list. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
 
-### Organizing and searching
+#### Organizing and searching
 
 The three-line button opens **Organize sidebar** (by project, folder, connection, workspace or agent, or one list), **Sort projects by**, **Sort chats by** (last message, creation time or name), **Show** (all, unread or archived) and **Display → Show timestamps**.
 
 The magnifier searches titles and Orca’s local transcript index, as configured in Orca’s Agent Session History settings. Results open like any other thread. **Escape** closes search.
 
-### Named workspaces and Codex projects
+#### Named workspaces and Codex projects
 
 Named Orca workspaces appear under their project with their own **+**. They play the role of Codex desktop projects that share one folder: a Codex thread filed under a Codex project goes to the Orca workspace with the same name, and scheduled chats that Codex filed nowhere go to a workspace whose name starts with “Recurring”.
 
-## Subthreads started by an agent
+### Subthreads started by an agent
 
 A parent agent can start a subthread with a brief, or suggest one for you to start. This is off by default. To turn it on, open the sidebar options and choose **Let agents start subthreads**. Threadex then adds three links into its plugin folder and keeps them current across updates:
 
@@ -65,7 +94,7 @@ Then ask the parent agent to “start a subthread to review the tests”, or to 
 
 Subagents that Orca reports inside a chat appear under it with their last reported status.
 
-## What it reads and writes
+### What it reads and writes
 
 Threadex runs as a trusted worker with your user account’s access. It makes no network requests.
 
@@ -85,15 +114,12 @@ It writes:
 - with **Let agents start subthreads** on, the path of Orca’s executable in `runtime` beside that database, which the `threadex` command runs in Node mode;
 - in Orca: new chats, a chat’s title when you rename it, and a folder project the first time you open a conversation recorded in an unregistered folder.
 
-## Limitations
+### Development
 
-- Conversations on SSH or paired hosts are listed but open only on the computer that recorded them.
-- Orca allows one native chat per conversation and cannot move a chat between workspaces.
-- The highlighted row is the one last opened from this sidebar; it does not follow tabs you select elsewhere in Orca.
-
-## Development
+The plugin and the `threadex` command need nothing beyond Orca: both run on Orca's built-in Node runtime. Tested on Orca 1.4.278 to 1.4.282. Windows is unsupported because Threadex talks to Orca over a Unix socket.
 
 ```sh
+orca plugin install .                            # from a checkout; add --approve <fingerprint> when Orca asks
 orca plugin types .                              # writes .orca/types for the TypeScript check
 orca plugin test . && orca plugin check . && orca plugin validate .
 node --test test/*browser.cjs                    # panel in Chromium
@@ -112,6 +138,9 @@ The browser tests need `typescript` and `playwright-core` resolvable by Node and
 | `src/open-chat.ts` | Opens, resumes and selects native chats |
 | `src/library.ts`, `src/command.ts` | Subthreads, pins and preferences; the `threadex` command |
 | `src/cli.ts` | Runs the Orca CLI |
+| `tools/readme-screenshot.cjs` | Renders `docs/screenshot.png` from made-up demo data |
 | `companion/` | The `threadex` command's launcher (`threadex-cli`, run with Orca's executable in Node mode) and the skill |
 
 [ORCA-SYNC.md](ORCA-SYNC.md) lists what Threadex copies from Orca and the Orca internals it calls, for updating after an Orca release.
+
+</details>
