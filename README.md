@@ -1,6 +1,6 @@
 # Threadex
 
-**Every agent conversation you have, sorted by project, in Orca's sidebar.**
+**A Codex-style sidebar for Orca.** Projects, their threads, pins and sections, in Orca's right sidebar, for every coding agent Orca supports.
 
 <table>
 <tr>
@@ -15,49 +15,28 @@
 </tr>
 </table>
 
-If you work with more than one coding agent, your conversations end up scattered: some in Codex, some in Claude Code, some open as Orca chats, most buried in history files. Threadex puts all of them in one list, grouped under the project they belong to, the way the Codex and Claude desktop apps show their own threads. Click any conversation, old or running, and it opens as an Orca chat in the right place.
+- **Every agent in one list.** Codex, Claude Code, Antigravity, Grok, OpenCode and the rest, live chats and past sessions, sorted by project.
+- **One click to continue.** Any conversation opens as an Orca chat in its project, or jumps to its tab if it's already open.
+- **Status at a glance.** Working, waiting for you, unread, scheduled.
+- **Organized like Codex.** Pinned, your own sections, Recents, search across transcripts. Codex projects and schedules carry over.
+- **Subthreads.** Nest a side task under a thread, or let your agent start one.
 
-## What you get
-
-- **One list for all your agents.** Codex, Claude Code, Antigravity, Grok, OpenCode and every other agent Orca records, live chats and past sessions together. You stop remembering which app a conversation was in.
-- **Pick up any conversation in one click.** A session from last month opens as a native Orca chat in its project folder, ready to continue. If it's already open, Threadex takes you to its tab.
-- **See what needs you.** Each thread shows whether its agent is working, waiting for you or stuck, and finished chats you haven't looked at get an unread dot. Scheduled chats carry a small clock.
-- **Organize it your way.** Pin threads, group projects into named sections, drag projects into order, or switch to one chronological Recents list. Search covers titles and full transcripts.
-- **Break work into subthreads.** Start a named chat under the current one for a side task or a review, and it stays nested under its parent. You can also let your agents start or suggest subthreads themselves.
-- **Your Codex and Claude setup comes along.** Threads you filed under Codex desktop projects land in the matching Orca workspace, Codex scheduled tasks show their clock, and sessions you archived in Claude Desktop start out archived.
-
-Threadex is local. It makes no network requests, never changes another app's files, and never creates Git branches or worktrees.
+Local only: no network requests, other apps' files are only read, and no Git branches or worktrees are created.
 
 ## Install
 
-You need Orca 1.4.278 or newer, on macOS. Linux should work but is untested; Windows isn't supported yet.
+Orca 1.4.278 or newer, on macOS. In Orca: **Settings → Plugins → Add plugin → From a Git URL…** and paste `https://github.com/mnm-matin/threadex`.
 
-In Orca, open **Settings → Plugins → Add plugin → From a Git URL…**, paste
-
-```
-https://github.com/mnm-matin/threadex
-```
-
-and choose **Install**. Orca shows what the plugin can access before you approve it. Then open **Threadex** from the right sidebar.
-
-## A quick tour
-
-- **+** on a project starts a new chat there, with the same agent picker as Orca's own.
-- **⋯** on a thread (or right-click) pins, renames, archives, marks it unread or starts a subthread.
-- **⋯** on a project pins it, moves it, or puts it in a section.
-- The three-line button changes how the list is grouped, sorted and filtered.
-- To let agents start subthreads, open that menu and turn on **Let agents start subthreads**. Then ask an agent to "start a subthread to review the tests".
-
-## Good to know
-
-- Conversations from SSH or paired machines are listed, but open only on the computer that recorded them.
-- Orca keeps one chat per conversation, so a conversation always opens in the workspace where Orca already holds its chat.
-- Threadex relies on some Orca internals that aren't a published interface yet, so an Orca update can occasionally break something until Threadex catches up.
-
-MIT licensed.
+An independent plugin, not made by OpenAI or the Orca team. MIT licensed.
 
 <details>
 <summary><strong>For agents</strong>: detailed behaviour, data access, and development</summary>
+
+### Limits
+
+- Conversations from SSH or paired hosts are listed but open only on the computer that recorded them.
+- Orca keeps one native chat per conversation and cannot move a chat between workspaces.
+- Some features use Orca runtime methods that are not a published interface (see below), so an Orca update can break them until Threadex catches up.
 
 ### Using the sidebar
 
