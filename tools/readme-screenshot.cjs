@@ -95,7 +95,7 @@ const prefs = {
     })
     await page.addInitScript(({ theme, groups, prefs, marks }) => {
       window.orca = { on() {}, plugin: { on() {}, async request(name) {
-        if (name === 'threads.list') return { groups, prefs, notices: [] }
+        if (name === 'threads.list') return { groups, prefs: { fullHistory: true, ...prefs }, notices: [] }
         if (name === 'threads.assets') return marks
         return {}
       } } }

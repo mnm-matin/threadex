@@ -103,6 +103,8 @@ function request<K extends keyof PluginRequests>(
 }
 const main = document.querySelector('main')!
 const status = document.querySelector<HTMLElement>('#status')!
+const historyAccess = document.querySelector<HTMLElement>('#history-access')!
+let choosingHistory = false
 const filter = document.querySelector<HTMLButtonElement>('#filter')!
 const find = document.querySelector<HTMLButtonElement>('#find')!
 const box = document.querySelector<HTMLElement>('#searchbox')!
@@ -149,6 +151,7 @@ function message(e: unknown) {
 function showStatus() {
   // Before the first list arrives, a load error stands in the list itself, with Try again.
   status.textContent = [warning, loaded ? loadError : '', searchNote, ...data.notices].filter(Boolean).join(' ')
+  historyAccess.hidden = !loaded || (!choosingHistory && prefs().fullHistory !== undefined)
 }
 /** What the list shows when it has no rows, as Orca's Sessions & History does (AiVaultSessionListStates.tsx). */
 function placeholder(): HTMLElement {
@@ -241,6 +244,18 @@ async function put(key: string, value: string | boolean) {
   await request('threads.pref', { key, value })
   data.prefs = { ...prefs(), [key]: value }
 }
+function chooseHistory(full: boolean) {
+  void perform(async () => {
+    await put('fullHistory', full)
+    choosingHistory = false
+    hits.clear()
+    await refresh()
+    queryChanged()
+    filter.focus()
+  })
+}
+document.querySelector<HTMLButtonElement>('#history-full')!.onclick = () => chooseHistory(true)
+document.querySelector<HTMLButtonElement>('#history-recent')!.onclick = () => chooseHistory(false)
 function setPref(key: string, value: string | boolean) {
   void perform(async () => {
     await put(key, value)
@@ -291,6 +306,14 @@ filter.onclick = () => {
       ['archived', 'Archived']
     ]),
     null,
+    {
+      label: 'History access…',
+      run: () => {
+        choosingHistory = true
+        showStatus()
+        historyAccess.querySelector('button')?.focus()
+      }
+    },
     {
       label: 'Display',
       children: [

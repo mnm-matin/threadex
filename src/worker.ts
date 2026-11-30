@@ -24,11 +24,26 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
   let cached: { catalog: Catalog; at: number } | undefined
   let ownWrite = 0
 
-  async function historyForView(force: boolean, notices: string[]): Promise<Catalog> {
+  async function recentHistory(notices: string[]): Promise<Catalog> {
+    try { return await orca.host.call('agent.listSessions', { limit: 200 }) } catch {
+      notices.push('Agent Session History could not be loaded.')
+      return { sessions: [] }
+    }
+  }
+
+  async function historyForView(force: boolean, fullHistory: boolean, notices: string[]): Promise<Catalog> {
+    if (!orca.grantedCapabilities.includes('history:read')) {
+      notices.push('Session history access is off. Showing open threads.')
+      return { sessions: [] }
+    }
+    if (!fullHistory) {
+      cached = undefined
+      return recentHistory(notices)
+    }
     // Orca keeps its own scan cache, so a short reuse window only absorbs bursts of refreshes.
     if (cached && !force && Date.now() - cached.at < 10000) return cached.catalog
     try {
-      const catalog = await historySource(force)
+      const catalog = await historySource(force, orca.grantedCapabilities.includes('automation:read'))
       cached = { catalog, at: Date.now() }
       return catalog
     } catch {
@@ -36,19 +51,17 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
         notices.push('History refresh failed. Showing the last loaded sessions.')
         return cached.catalog
       }
-      try {
-        const recent = await orca.host.call('agent.listSessions', { limit: 200 })
-        notices.push('Full history is unavailable. Showing Orca’s recent sessions.')
-        return recent
-      } catch {
-        notices.push('Agent Session History could not be loaded.')
-        return { sessions: [] }
-      }
+      notices.push('Full history is unavailable. Showing Orca’s recent sessions.')
+      return recentHistory(notices)
     }
   }
 
   async function collect(force: boolean): Promise<Page> {
     const notices: string[] = []
+    const state = store.read().catch((): Library => {
+      notices.push('Thread preferences and links could not be loaded.')
+      return { links: [], prefs: {} }
+    })
     const [p, w, live, history, saved] = await Promise.all([
       orca.host.call('project.list', {}).catch(() => {
         notices.push('Project names are unavailable. Showing history by folder.')
@@ -62,11 +75,8 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
         notices.push('Live threads could not be loaded. Refresh to retry.')
         return { worktrees: [], truncated: false }
       }),
-      historyForView(force, notices),
-      store.read().catch((): Library => {
-        notices.push('Thread preferences and links could not be loaded.')
-        return { links: [], prefs: {} }
-      })
+      state.then(saved => historyForView(force, saved.prefs.fullHistory === true, notices)),
+      state
     ])
     if (history.partial) notices.push('Orca reported a problem scanning some session history.')
     if (p.truncated || w.truncated || live.truncated) notices.push('Orca returned a partial project or workspace list.')
@@ -207,6 +217,7 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     return ''
   }))
   orca.panels.handle('threads.search', async ({ query, cursor }) => {
+    if (!orca.grantedCapabilities.includes('history:read') || snapshot.prefs?.fullHistory !== true) return { keys: [] }
     if (!query.trim()) return { keys: [] }
     type Hit = { sessionId: string; agent: string; source?: { filePath?: string }; structuredSession?: { sessionId: string } }
     type Reply = { kind: string; hits?: Hit[]; page?: { cursor?: string; hasMore: boolean } }
@@ -275,12 +286,20 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     throw new Error('Refresh to locate this thread.')
   }))
   orca.panels.handle('threads.pref', async ({ key, value }) => {
-    if (!(['sort','projects','group','times','view','folded','sections'].includes(key) || ['pin:','archive:','unread:','order:','collapsed:','section:'].some(prefix => key.startsWith(prefix)))) throw new Error('Unknown preference.')
+    if (key === 'fullHistory') {
+      if (typeof value !== 'boolean') throw new Error('Choose full or recent history.')
+      await loading
+    } else if (!(['sort','projects','group','times','view','folded','sections'].includes(key) || ['pin:','archive:','unread:','order:','collapsed:','section:'].some(prefix => key.startsWith(prefix)))) throw new Error('Unknown preference.')
     const target = value === true && key.startsWith('pin:') ? snapshot.groups.flatMap(g =>
       g.threads.filter(t => key === rowPref('pin',g,t,snapshot.prefs || {})).map(t => reference(t,g.host)))[0] : undefined
     ownWrite = Date.now()
     await store.set(key, value, target)
     snapshot.prefs = { ...snapshot.prefs, [key]: value }
+    if (key === 'fullHistory') {
+      cached = undefined
+      editions.clear()
+      orca.panels.post('threads.changed', { changed: true })
+    }
     return { notice: '' }
   })
   orca.panels.handle('threads.task', async ({ key, action }) => {

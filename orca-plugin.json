@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "threadex",
   "name": "Threadex",
-  "version": "0.22.0",
-  "description": "Projects, workspaces and agent threads in one sidebar list, with pins, sections and subthreads.",
+  "version": "0.22.1",
+  "description": "Organize agent threads by project. Reads local session previews for activity times and automation records for schedule badges.",
   "engines": { "orca": ">=1.4.278" },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -14,6 +14,7 @@
   },
   "capabilities": [
     { "kind": "workspace:read" }, { "kind": "workspace:write" },
-    { "kind": "history:read" }, { "kind": "agent:read" }, { "kind": "agent:launch" }
+    { "kind": "history:read" }, { "kind": "automation:read" },
+    { "kind": "agent:read" }, { "kind": "agent:launch" }
   ]
 }

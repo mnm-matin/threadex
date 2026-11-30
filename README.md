@@ -30,11 +30,13 @@ Orca's Sessions & History is a searchable record of past agent sessions, grouped
 - subthreads nested under the thread that started them
 - **+** on a project to start a new chat there, with Codex projects and schedules and Claude Code archives carried over
 
-Local only: no network requests, other apps' files are only read, and no Git branches or worktrees are created.
+Threadex processes sidebar data on your computer. It reads local session previews to sort threads by their last message, and automation records to show scheduled chats. Its access to other apps’ files is read-only.
 
 ## Install
 
 Orca 1.4.278 or newer, on macOS. In Orca: **Settings → Plugins → Add plugin → From a Git URL…** and paste `https://github.com/mnm-matin/threadex`.
+
+The sidebar starts with open threads and Orca’s recent sessions. Choose **Use full history** for the full project list, last-message sorting, transcript search and schedule badges. You can switch back under **Sidebar options → History access…**.
 
 An independent plugin, not made by OpenAI, Anthropic or the Orca team. MIT licensed.
 
@@ -86,7 +88,7 @@ A parent agent can start a subthread with a brief, or suggest one for you to sta
 - `~/.local/bin/threadex`, the command agents run
 - `~/.agents/skills/threadex` (Codex) and `~/.claude/skills/threadex` (Claude Code), the skill that tells agents how to use it
 
-Anything you already have at one of those paths is left alone. Turning the option off removes the links again.
+Threadex records the links it creates in its own database. Turning the option off removes those links. You can also supply your own link to the command or skill.
 
 Then ask the parent agent to “start a subthread to review the tests”, or to “suggest a subthread”. A suggestion appears under the parent: click its title to read the brief, **Start** to launch it, or **×** to dismiss it. If Orca refuses a launch, **×** beside **Retry start** removes the task; a chat Orca did create stays under its parent.
 
@@ -100,13 +102,15 @@ Threadex runs as a trusted worker with your user account’s access. It makes no
 
 Through Orca’s plugin API it reads your projects, workspaces and agent status, and shows workspaces.
 
-Orca’s plugin API has no calls for native chats or the full history listing yet. For those, the worker calls Orca’s local runtime socket with the session token Orca writes to `orca-runtime.json`, as Orca’s own CLI does. It lists Agent Session History, open chat tabs and automations, and create, reveal and select native chats. These runtime methods are not a published interface and can change between Orca versions.
+The worker uses Orca’s local runtime socket and the token in `orca-runtime.json` to list full session history and open tabs, and to create, reveal and select native chats. With `history:read`, it receives session titles and message previews. It uses preview timestamps and author roles to order threads and identify empty chats. Preview bodies are discarded. Searching uses Orca’s local transcript index.
+
+With `automation:read`, Threadex checks which chats have a schedule or a past run. The public automation API omits chat IDs, so the worker uses Orca’s local runtime for that lookup. Replies can include automation prompts and run output previews. Threadex uses chat IDs and schedule state and discards the text. The local runtime methods can change between Orca versions.
 
 It reads, and never modifies, these files that belong to other apps:
 
 - the first line of each Codex transcript that has an Orca chat, for the folder the conversation started in;
 - `.codex-global-state.json` and `sqlite/codex.db` in `CODEX_HOME` (default `~/.codex`), for Codex desktop project names and which threads have schedules;
-- Claude Desktop’s `claude-code-sessions` records, for which sessions are archived.
+- Claude Desktop’s `claude-code-sessions` records, for archive status and parent sessions.
 - Antigravity’s `conversations/<id>.db` metadata, for the folder an Antigravity conversation started in (Orca reports none).
 
 It writes:

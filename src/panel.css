@@ -59,6 +59,14 @@ body.busy button {
 [hidden] {
   display: none !important;
 }
+#history-access {
+  margin: 4px 2px 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#history-access p { margin: 0 0 6px; }
+#history-access button { padding: 3px 5px; text-decoration: underline; }
 header,
 .line,
 #searchbox,

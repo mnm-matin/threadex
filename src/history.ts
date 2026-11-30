@@ -214,15 +214,15 @@ export async function chatAgents(rpc: Rpc = call): Promise<Pick<Catalog, 'chatAg
 }
 
 /** The full Agent Session History listing with schedules, archive flags and Codex project names. */
-export async function readCatalog(force = false, rpc: Rpc = call): Promise<Catalog> {
+export async function readCatalog(force: boolean, includeSchedules: boolean, rpc: Rpc = call): Promise<Catalog> {
   try {
     const [listing, marks, desktop, names, agents] = await Promise.all([
       rpc('aiVault.listSessions', { unlimited: true, includeAntigravityIdeSessions: true, force }),
-      readMarks(rpc), claudeDesktop(), codexProjects(), chatAgents(rpc)])
+      includeSchedules ? readMarks(rpc) : undefined, claudeDesktop(), codexProjects(), chatAgents(rpc)])
     const paths: string[] = [...new Set<string>(listing.sessions.filter((row: any) => needsStartFolder(row) || needsAntigravityFolder(row)).map((row: any) => row.filePath))]
     const folders = await pooled(paths, 16, async path => path.endsWith('.jsonl') && !path.includes('.system_generated') ? startFolder(path) : antigravityFolder(path))
     const startFolders = new Map(paths.flatMap((path, i) => folders[i] ? [[path, folders[i]!] as const] : []))
-    return { ...project(listing, { codexMarks: marks.codex, nativeMarks: marks.native, archivedClaude: desktop.archived, claudeParents: desktop.parents, codexProjectNames: names, startFolders }), ...agents }
+    return { ...project(listing, { codexMarks: marks?.codex, nativeMarks: marks?.native, archivedClaude: desktop.archived, claudeParents: desktop.parents, codexProjectNames: names, startFolders }), ...agents }
   } catch {
     throw new Error('Orca’s full session history could not be read.')
   }

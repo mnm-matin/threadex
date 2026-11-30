@@ -34,7 +34,7 @@ These are in `src/orca-assets.ts`, and its test fails if Orca moves them.
 
 These are runtime socket methods with no stability promise (called from `src/runtime.ts`, using the request framing of Orca's CLI):
 
-- `aiVault.listSessions`
+- `aiVault.listSessions` gives Threadex the history IDs and paths needed to reopen a chat, along with role and timestamp metadata from its message previews. Switch to the public history API when it provides these fields without the preview bodies.
 - `aiVault.prepareSessionResume`
 - `agentSession.create`
 - `agentSession.createSupport`
@@ -43,8 +43,7 @@ These are runtime socket methods with no stability promise (called from `src/run
 - `session.tabs.list`
 - `session.tabs.activate`
 - `settings.get`
-- `automation.list`
-- `automation.runs`
+- `automation.list` and `automation.runs` supply chat IDs for schedule badges under the approved `automation:read` capability. Switch to the public plugin API when it exposes the target and run chat IDs.
 
 We also call these Orca CLI commands: `agent installed`, `chat rename`, `repo add`, `worktree create`, `worktree ps` and `search`.
 

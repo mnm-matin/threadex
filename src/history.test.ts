@@ -61,6 +61,16 @@ test('transcripts without a turn are marked empty', () => {
   assert.deepEqual(['a', 'b', 'c'].map(k => projected[k].empty), [true, undefined, undefined])
 })
 
+test('the sidebar keeps preview timestamps and roles only through their effect on the row', () => {
+  const timestamp = '2026-01-03T15:30:00Z'
+  const catalog = project({ sessions: [{ id: 'example', sessionId: 'example', agent: 'codex',
+    title: 'Example session', updatedAt: '2026-01-05T10:00:00Z',
+    previewMessages: [{ role: 'assistant', timestamp, text: 'Only the history service needs this body.' }] }] })
+  assert.equal(catalog.sessions[0].updatedAt, Date.parse(timestamp))
+  assert.equal(catalog.sessions[0].empty, undefined)
+  assert.doesNotMatch(JSON.stringify(catalog), /previewMessages|Only the history service/)
+})
+
 test('a duplicate history row keeps its newest record, and issues mark the listing partial', () => {
   const rows = [{ id: 'x', sessionId: 'old', agent: 'codex', updatedAt: '2026-01-02T00:00:00Z' },
     { id: 'x', sessionId: 'older', agent: 'codex', updatedAt: '2026-01-01T00:00:00Z' }]
