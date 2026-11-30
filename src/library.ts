@@ -185,8 +185,6 @@ export async function withLibrary<T>(action: (db: DatabaseSync) => T | Promise<T
 export const library = {
   read: () => withLibrary(readState),
   set: (key: string, value: string | boolean, record?: ChatRef) => withLibrary(db => setPref(db, key, value, record && JSON.stringify(record))),
-  child: (parent: ChatRef, title: string, prompt?: string) =>
-    withLibrary(db => newChild(db, { cmd: 'new', title, prompt, parentRecord: JSON.stringify(parent) })),
   task: (action: 'start' | 'dismiss' | 'brief', id: string): Promise<{ notice?: string; brief?: string }> =>
     withLibrary<{ notice?: string; brief?: string }>(db => action === 'start' ? startChild(db, id) : action === 'dismiss' ? dismissChild(db, id) : brief(db, id)),
   watch(changed: () => void) {

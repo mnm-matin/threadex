@@ -269,16 +269,6 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     if (!task?.nativeId) throw new Error('Refresh to locate this suggested task.')
     return store.task(action, task.nativeId)
   })
-  orca.panels.handle('threads.child', ({ key, title, prompt }) => noticed(async () => {
-    for (const group of snapshot.groups) {
-      const parent = group.threads.find(t => t.key === key && !t.observed && !t.taskPhase && t.workspace)
-      if (parent) {
-        const result = await store.child(reference(parent, group.host), title, prompt)
-        return result.notice
-      }
-    }
-    throw new Error('Refresh to locate the parent thread.')
-  }))
   orca.panels.handle('threads.subthreads', async ({ enable }) => {
     const skipped = await subthreads(enable)
     ownWrite = Date.now()

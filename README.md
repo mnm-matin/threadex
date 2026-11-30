@@ -6,12 +6,12 @@
 <tr>
 <td><img src="docs/overview.png" width="260" alt="Demo projects in the Threadex sidebar: pinned threads, a Client work section, and conversations from Claude Code, Codex, OpenCode, Antigravity and Grok with their status."></td>
 <td><img src="docs/organize.png" width="260" alt="The sidebar options menu open on Organize sidebar: by project, folder, connection, Recents, workspace or agent."></td>
-<td><img src="docs/subthreads.png" width="260" alt="A running thread with subthreads under it, one suggested by an agent with a Start button, and a new subthread being named with a task brief."></td>
+<td><img src="docs/subthreads.png" width="260" alt="A running thread with subthreads nested under it, one of them suggested by the agent and waiting for a Start click."></td>
 </tr>
 <tr>
 <td align="center">Every agent's conversations, by project</td>
 <td align="center">Group, sort and filter your way</td>
-<td align="center">Subthreads, started by you or your agent</td>
+<td align="center">Subthreads, started by your agent</td>
 </tr>
 </table>
 
@@ -19,7 +19,7 @@
 - **One click to continue.** Any conversation opens as an Orca chat in its project, or jumps to its tab if it's already open.
 - **Status at a glance.** Working, waiting for you, unread, scheduled.
 - **Organized like Codex and Claude Code.** Pinned, your own sections, Recents, search across transcripts. Codex projects and schedules, and Claude Code archives, carry over.
-- **Subthreads.** Nest a side task under a thread, or let your agent start one.
+- **Subthreads.** Ask an agent to spin off a side task and it appears nested under its parent thread.
 
 ## How it differs from Sessions & History
 
@@ -27,7 +27,7 @@ Orca's Sessions & History is a searchable record of past agent sessions, grouped
 
 - your open Orca chats with their live status (working, waiting for you, unread) in the same list as past sessions
 - pins, your own sections, manual project order, renames and archive
-- subthreads nested under the thread they came from
+- subthreads nested under the thread that started them
 - **+** on a project to start a new chat there, with Codex projects and schedules and Claude Code archives carried over
 
 Local only: no network requests, other apps' files are only read, and no Git branches or worktrees are created.
@@ -64,7 +64,6 @@ Hover or keyboard-focus a thread to reveal **⋯**, or right-click it.
 - **Pin** adds a shortcut to **Pinned** while keeping the thread in its project. Pinned threads can be dragged into order.
 - **Rename** changes the Orca chat title for a native local chat, and a sidebar-only title for a saved transcript.
 - **Mark as unread**, **Copy** (title or session ID) and **Archive** apply to Threadex only. Claude Code sessions archived in Claude Desktop start out archived here. Codex removes archived sessions from Agent Session History, so they do not appear.
-- **New subthread** starts a named chat under this one, in the same folder. Enter a task brief to start work immediately, or leave it empty for a blank chat.
 
 A project’s **⋯** offers **Pin project**, **Move up**, **Move down** and **Move to section**. As in the Codex sidebar, **New section…** (in the sidebar options or a project’s **Move to section**) creates a named section that holds projects; a section’s **⋯** renames, reorders or deletes it, and deleting returns its projects to the main list. **Organize sidebar → Recents** lists every thread in one chronological list. Dragging a project header also reorders projects, which switches **Sort projects by** to **Manual order**.
 

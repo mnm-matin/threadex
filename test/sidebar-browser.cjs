@@ -183,10 +183,8 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('Start').click()
     await btn('Inspect dependencies').locator('..').getByRole('img', {name:'Working'}).waitFor()
     await btn('Actions for Parent chat').click()
-    await menu('New subthread').click()
-    await page.getByRole('textbox', { name: 'Subthread title' }).fill('New thread')
-    await page.getByRole('textbox', { name: 'Task brief' }).fill('Review the tests.')
-    await btn('Start subthread').click()
+    assert.equal(await menu('New subthread').count(), 0, 'subthreads are started by an agent, not from the menu')
+    await page.keyboard.press('Escape')
     await btn('Actions for Parent chat').click()
     await menu('Archive').click()
     await btn('Parent chat').waitFor({ state: 'hidden' })
@@ -198,9 +196,6 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('Parent chat').waitFor({ state: 'hidden' })
     const calls = await page.evaluate(() => window.calls)
     assert.ok(calls.some(([n, d]) => n === 'threads.open' && d.key === 'o'))
-    assert.ok(
-      calls.some(([n, d]) => n === 'threads.child' && d.key === 'p' && d.prompt === 'Review the tests.')
-    )
     assert.deepEqual(failures, [])
   } finally {
     await browser?.close()

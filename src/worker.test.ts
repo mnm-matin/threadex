@@ -70,7 +70,7 @@ test('every thread click requests a chat action and + asks for a native chat', a
   const host = mockHost({ results })
   const worker = await mountWorker({ default: orca => threadWorker(orca, cli,
     { read: async () => ({ prefs: {}, links: [] }), set: async () => ({}),
-      child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {} }, async () => ({ sessions: history, chatAgents: ['claude', 'codex'] }), async target => {
+      task: async () => ({}), watch: () => () => {} }, async () => ({ sessions: history, chatAgents: ['claude', 'codex'] }), async target => {
       nativeCalls.push([target.newSessionId || target.nativeId, target.session, target.workspace])
       return { sessionId: target.newSessionId || target.nativeId || 'adopted', workspace: target.workspace }
     }, noTabs) }, { host })
@@ -146,7 +146,7 @@ test('a history click in an unregistered folder adds it as an Orca folder projec
     return { worktrees: [] } as T
   }
   const worker = await mountWorker({ default: orca => threadWorker(orca, cli, { read: async () => ({ prefs: {}, links: [] }),
-      set: async () => ({}), child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {} },
+      set: async () => ({}), task: async () => ({}), watch: () => () => {} },
     async () => ({ sessions: [item] }), async target => { opened.push([target.historyId ?? target.nativeId, target.workspace]); return { sessionId: 'adopted', workspace: target.workspace } }, noTabs) }, { host })
   try {
     const page = await worker.request('threads.list')
@@ -171,7 +171,7 @@ test('native transcript search resolves the exact history file and preserves the
     return {hits:[{agent:base.agent,sessionId:base.sessionId,source:{filePath:other.filePath}}],page:{cursor:'next',hasMore:true}} as T
   }
   const worker=await mountWorker({default:orca=>threadWorker(orca,cli,{
-    read:async()=>({links:[],prefs:{}}),set:async()=>({}),child:async()=>({notice:''}),task:async()=>({}),watch:()=>()=>{}
+    read:async()=>({links:[],prefs:{}}),set:async()=>({}),task:async()=>({}),watch:()=>()=>{}
   },async()=>({sessions:[base,other]}), undefined, noTabs)},{host})
   try {
     const list=await worker.request('threads.list')
@@ -230,7 +230,7 @@ test('exact transcript search finds a merged native chat from any of its saved t
   let hit = { agent: 'claude', sessionId: 'claude-a', source: { filePath: '/a/one.jsonl' } }
   const cli = async <T,>(args: string[]) => (args[0] === 'worktree' ? { worktrees: [] } : { hits: [hit] }) as T
   const worker = await mountWorker({ default: orca => threadWorker(orca, cli, {
-    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {}
+    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
   }, async () => ({ sessions: [newer, older] }), undefined, noTabs) }, { host })
   try {
     const page = await worker.request('threads.list')
@@ -278,7 +278,7 @@ test('a second saved chat opened before the next refresh still carries its trans
   const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false }, 'workspace.open': { opened: true } } })
   const opened: (string | null | undefined)[][] = []
   const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>() => ({ worktrees: [] }) as T, {
-    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {}
+    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
   }, async () => ({ sessions: [first, second] }), async target => {
     if (target.session) opened.push([target.session, target.filePath, target.codexHome])
     return { sessionId: 'native-' + target.session, workspace: target.workspace }
@@ -317,7 +317,7 @@ test('a search page from an older index restarts from the first page, and the pa
     return {kind:'results',hits:[{agent:base.agent,sessionId:base.sessionId,source:{filePath:base.filePath}}],page:{hasMore:false}} as T
   }
   const worker=await mountWorker({default:orca=>threadWorker(orca,cli,{
-    read:async()=>({links:[],prefs:{}}),set:async()=>({}),child:async()=>({notice:''}),task:async()=>({}),watch:()=>()=>{}
+    read:async()=>({links:[],prefs:{}}),set:async()=>({}),task:async()=>({}),watch:()=>()=>{}
   },async()=>({sessions:[base]}), undefined, noTabs)},{host})
   try {
     const list=await worker.request('threads.list')
@@ -331,7 +331,7 @@ test('a search page from an older index restarts from the first page, and the pa
 test('copying the transcript path of a chat without a saved transcript explains why', async () => {
   const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false } } })
   const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>() => ({ worktrees: [] }) as T, {
-    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), child: async () => ({ notice: '' }), task: async () => ({}), watch: () => () => {}
+    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
   }, async () => ({ sessions: [{ ...history[0], historyId: 'h', sourceKey: 's' }] }), undefined, noTabs) }, { host })
   try {
     const { groups } = await worker.request('threads.list')

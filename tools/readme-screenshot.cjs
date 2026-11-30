@@ -84,7 +84,7 @@ const prefs = {
     executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true
   })
   async function shoot(file, data, act = async () => {}) {
-    const page = await browser.newPage({ viewport: { width: 320, height: 430 }, deviceScaleFactor: 2, colorScheme: 'dark' })
+    const page = await browser.newPage({ viewport: { width: 320, height: 400 }, deviceScaleFactor: 2, colorScheme: 'dark' })
     await page.route(origin + '/**', async route => {
       const name = path.basename(new URL(route.request().url()).pathname)
       if (name === 'favicon.ico') return route.fulfill({ status: 404 })
@@ -118,12 +118,6 @@ const prefs = {
     await page.getByRole('menuitem', { name: 'Organize sidebar' }).click()
     await page.getByRole('menuitemradio', { name: 'By project' }).waitFor()
   })
-  await shoot('subthreads.png', { groups: subthreadGroups, prefs: { sections: '[]' } }, async page => {
-    await page.getByRole('button', { name: 'Actions for Ship the new onboarding flow' }).click()
-    await page.getByRole('menuitem', { name: 'New subthread' }).click()
-    await page.getByRole('textbox', { name: 'Subthread title' }).fill('Update the pricing page')
-    await page.getByRole('textbox', { name: 'Task brief' }).fill('Match the new plan names and prices.')
-    await page.mouse.move(310, 425)
-  })
+  await shoot('subthreads.png', { groups: subthreadGroups, prefs: { sections: '[]' } })
   await browser.close()
 })()

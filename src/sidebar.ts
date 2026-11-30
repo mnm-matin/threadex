@@ -131,7 +131,7 @@ function newSessionId() {
 }
 const limits = new Map<string, number>()
 let groupLimit = 10
-let edit: { key: string; parent: string; mode: 'rename' | 'child'; title: string; prompt: string } | undefined
+let edit: { key: string; parent: string; title: string } | undefined
 /** The custom section whose name is being edited in its header. */
 let renamingSection: string | undefined
 let brief: { key: string; text: string } | undefined
@@ -395,8 +395,8 @@ function actionButton(line: HTMLElement, label: string, menu: () => Entry[]) {
     pop.open(b, menu())
   }
 }
-function retitle(row: Row, mode: 'rename' | 'child', parent: string) {
-  edit = { key: row.t.key, parent, mode, title: mode === 'rename' ? row.t.title : '', prompt: '' }
+function retitle(row: Row, parent: string) {
+  edit = { key: row.t.key, parent, title: row.t.title }
   draw()
   main.querySelector<HTMLInputElement>('.editor input')?.focus()
 }
@@ -407,30 +407,19 @@ function editor(row: Row) {
   name.required = true
   name.maxLength = 160
   name.value = draft.title
-  name.placeholder = draft.mode === 'child' ? 'Subthread title' : 'Chat title'
+  name.placeholder = 'Chat title'
   name.setAttribute('aria-label', name.placeholder)
   name.oninput = () => {
     draft.title = name.value
   }
   form.append(name)
-  if (draft.mode === 'child') {
-    const prompt = el('textarea')
-    prompt.rows = 2
-    prompt.value = draft.prompt
-    prompt.placeholder = 'Task brief (optional)'
-    prompt.setAttribute('aria-label', 'Task brief')
-    prompt.oninput = () => {
-      draft.prompt = prompt.value
-    }
-    form.append(prompt)
-  }
   const actions = el('div', 'actions'),
     cancel = button('Cancel', '', () => {
       edit = undefined
       draw()
     })
   cancel.type = 'button'
-  const submit = el('button', '', draft.mode === 'child' ? 'Start subthread' : 'Save')
+  const submit = el('button', '', 'Save')
   submit.type = 'submit'
   actions.append(cancel, submit)
   form.append(actions)
@@ -440,17 +429,10 @@ function editor(row: Row) {
       void perform(async () => {
         const key = row.t.key,
           title = draft.title.trim()
-        const result =
-          draft.mode === 'rename'
-            ? await request('threads.rename', { key, title })
-            : await request('threads.child', { key, title, prompt: draft.prompt.trim() })
+        const result = await request('threads.rename', { key, title })
         warning = result.notice
         edit = undefined
-        if (draft.mode === 'child') {
-          const collapsed = rowPref('collapsed', row.g, row.t, prefs())
-          if (prefs()[collapsed]) await put(collapsed, false)
-        }
-        await refresh(draft.mode === 'rename')
+        await refresh(true)
       })
   }
   form.onkeydown = (e) => {
@@ -491,12 +473,11 @@ function menus(row: Row, parent: string): Entry[] {
   if (t.session && g.host === 'local') copies.push({ label: 'Transcript path', run: () => copy('path') })
   const entries: Entry[] = [
     { label: p[pin] ? 'Unpin' : 'Pin', run: () => setPref(pin, !p[pin]) },
-    { label: 'Rename', run: () => retitle(row, 'rename', parent) },
+    { label: 'Rename', run: () => retitle(row, parent) },
     { label: p[unread] ? 'Mark as read' : 'Mark as unread', run: () => setPref(unread, !p[unread]) }
   ]
   entries.push({ label: 'Copy', children: copies })
   if (g.host === 'local' && t.workspace)
-    entries.push({ label: 'New subthread', run: () => retitle(row, 'child', parent) })
   entries.push(null, {
     label: archived ? 'Unarchive' : 'Archive',
     run: () => setPref(archive, !archived)
