@@ -196,10 +196,10 @@ test('a project moves into a section the user creates and names, as in the Codex
 
 test('a message about a clicked row stays in view when the list is scrolled', async (t) => {
   const { page, button } = await sidebar(t)
-  await page.evaluate(() => { document.querySelector('main').style.paddingBottom = '3000px' })
-  await button('Second chat').scrollIntoViewIfNeeded()
-  await page.evaluate(() => window.scrollTo(0, 400))
+  // Push the rows a screen or more below the status line, as in a long thread list.
+  await page.evaluate(() => { document.querySelector('main').style.paddingTop = '2000px' })
   await button('Second chat').click()
+  assert.ok(await page.evaluate(() => window.scrollY) > 1000, 'the click should have scrolled the page down')
   const status = page.getByRole('status')
   await status.getByText('new CLI conversation').waitFor()
   const top = await status.evaluate((el) => el.getBoundingClientRect().top)
