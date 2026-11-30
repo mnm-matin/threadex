@@ -476,6 +476,10 @@ function menus(row: Row, parent: string): Entry[] {
     { label: 'Rename', run: () => retitle(row, parent) },
     { label: p[unread] ? 'Mark as read' : 'Mark as unread', run: () => setPref(unread, !p[unread]) }
   ]
+  if (t.reference)
+    entries.push({ label: 'Continue in CLI', run: () => void perform(async () => {
+      warning = (await request('threads.continueCli', { key: t.key })).notice
+    }) })
   entries.push({ label: 'Copy', children: copies })
   if (g.host === 'local' && t.workspace)
   entries.push(null, {

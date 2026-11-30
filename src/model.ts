@@ -24,6 +24,8 @@ export interface ChatRef {
 export interface History { sessionId: string; workspaceId: string | null; hostId: string; agent: string; title: string; updatedAt: number
   cwd?: string | null; cwdAliases?: string[]; startCwd?: string; nativeId?: string | null; historyId?: string; sourceKey?: string; filePath?: string; codexHome?: string | null; schedule?: Schedule
   createdAt?: number | null; adoptId?: string; archived?: boolean
+  /** The Claude session this one was spawned from in Claude Desktop, by CLI session ID. */
+  parentSession?: string
   /** The transcript holds no turn yet, so Orca will not resume it. */
   empty?: boolean
   /** The Codex desktop project the thread is filed under; several can share one folder. */
@@ -37,6 +39,8 @@ export interface Thread {
   archived?: boolean
   /** Why Orca cannot open this conversation in Chat. */
   blocked?: string
+  /** An Antigravity app transcript: Orca can only continue it in a new CLI conversation that reads it. */
+  reference?: true
 }
 /** `scratch` groups collect conversations recorded in temporary or home folders. */
 export interface Group { key: string; name: string; host: string; target: string | null; threads: Thread[]; workspaceNames: Record<string,string>; workspaceParents: Record<string,string>; path?: string; scratch?: boolean }
@@ -109,6 +113,7 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
   const nativeIds = new Map<string, Thread>()
   const historyAliases = new Map<string, Thread>()
   const historyTimes = new Map<Thread, number>()
+  const spawned = new Map<Thread, string>()
   const appendUnique = (list: string[] | undefined, first: string | undefined, next: string) => {
     const items = list ? [...list] : first ? [first] : []
     if (!items.includes(next)) items.push(next)
@@ -277,11 +282,22 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
       time: h.updatedAt, workspace: wid, ...(folder ? { folder } : {}), session: h.sessionId, native: false,
       ...(nativeId ? { nativeId } : {}), ...(h.createdAt ? { created: h.createdAt } : {}),
       ...(h.historyId ? { historyId: h.historyId } : {}), ...(h.sourceKey ? {historyKey:id} : {}),
-      ...(h.schedule ? {schedule: h.schedule} : {}), ...(h.archived ? { archived: true } : {}), ...(blocked ? { blocked } : {}) }
+      ...(h.schedule ? {schedule: h.schedule} : {}), ...(h.archived ? { archived: true } : {}), ...(blocked ? { blocked } : {}),
+      ...(!nativeId && host === 'local' && h.agent === 'antigravity' && antigravityReference(h.filePath) ? { reference: true as const } : {}) }
     group.threads.push(row)
     rows.set(id, row)
+    if (h.parentSession) spawned.set(row, h.parentSession)
     historyTimes.set(row, h.updatedAt)
     if (nativeId) nativeIds.set(key(host, nativeId), row)
+  }
+  // Claude Desktop nests a spawned session under its parent, when both sit in the same project.
+  for (const group of groups.values()) {
+    const bySession = new Map<string, Thread>()
+    for (const t of group.threads) for (const sid of t.sessions || (t.session ? [t.session] : [])) if (t.agent === 'claude') bySession.set(sid, t)
+    for (const t of group.threads) {
+      const parent = spawned.has(t) ? bySession.get(spawned.get(t)!) : undefined
+      if (parent && parent !== t && !t.parentKey) t.parentKey = parent.key
+    }
   }
   const identities = new Map<string, Thread>()
   for (const group of groups.values()) for (const t of group.threads) {

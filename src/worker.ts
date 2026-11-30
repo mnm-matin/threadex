@@ -4,7 +4,7 @@ import { readCatalog, readOpenTabs, type Catalog } from './history'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { copyText, runOrca } from './cli'
-import { openNativeChat } from './open-chat'
+import { antigravityReferencePrompt, openNativeChat } from './open-chat'
 import { launchMenu } from './launch-menu'
 import { orcaAssets } from './orca-assets'
 import { setupSubthreads } from './subthreads'
@@ -177,6 +177,25 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     return { target, agents: launchMenu(agents, cached?.catalog, Object.keys(orcaAssets()?.labels ?? {})) }
   }
   orca.panels.handle('threads.agents', async ({ key, workspace }) => ({ agents: (await newChatTarget(key, workspace)).agents }))
+  // As Sessions & History's Continue in CLI: a new Antigravity CLI conversation in the same folder that reads the transcript.
+  orca.panels.handle('threads.continueCli', ({ key }) => noticed(async () => {
+    for (const g of snapshot.groups) {
+      const thread = g.threads.find(t => t.key === key && t.reference)
+      if (!thread) continue
+      const path = cached?.catalog.sessions.find(h => h.historyId === thread.historyId)?.filePath
+      if (!path) return 'Orca has no saved transcript for this conversation.'
+      let workspace = thread.workspace || g.target || ''
+      if (!workspace) {
+        const folder = thread.folder || g.path
+        if (!folder) return 'Orca could not identify the folder for this conversation.'
+        workspace = await register(folder)
+      }
+      await orca.host.call('agent.launch', { workspaceId: workspace, agent: 'antigravity', prompt: antigravityReferencePrompt(path) })
+      await orca.host.call('workspace.open', { workspaceId: workspace })
+      return ''
+    }
+    throw new Error('Refresh to locate this thread.')
+  }))
   orca.panels.handle('threads.new', ({ key, sessionId, workspace, agent }) => noticed(async () => {
     const { target, agents } = await newChatTarget(key, workspace)
     const chosen = agents.find(a => agent ? a.id === agent : a.default)

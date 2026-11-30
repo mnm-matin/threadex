@@ -53,8 +53,12 @@ const millis = (timestamp?: string | null) => {
   return Number.isNaN(time) ? 0 : time
 }
 
-/** Claude Code sessions archived in Claude Desktop, by CLI session ID. The newest desktop record wins. */
-export async function claudeArchived(folder = join(appData('Claude'), 'claude-code-sessions')): Promise<Set<string>> {
+/**
+ * What Claude Desktop records about its Claude Code sessions, by CLI session ID: which are archived (the newest desktop
+ * record wins) and which were spawned from another session, as its sidebar nests them. A spawned session whose
+ * `lineageDetached` is set has left its parent and is not nested.
+ */
+export async function claudeDesktop(folder = join(appData('Claude'), 'claude-code-sessions')): Promise<{ archived: Set<string>; parents: Map<string, string> }> {
   const list = (path: string) => readdir(path, { withFileTypes: true }).catch(() => [])
   const files: string[] = []
   for (const account of await list(folder)) {
@@ -67,12 +71,23 @@ export async function claudeArchived(folder = join(appData('Claude'), 'claude-co
     }
   }
   const latest = new Map<string, [number, boolean]>()
-  for (const record of await pooled(files, 16, path => readFile(path, 'utf8').then(JSON.parse).catch(() => undefined))) {
-    const session = record?.cliSessionId, when = record?.lastActivityAt || 0
+  const records = (await pooled(files, 16, path => readFile(path, 'utf8').then(JSON.parse).catch(() => undefined))).filter(r => r && typeof r === 'object')
+  const cliOf = new Map<string, string>()
+  for (const record of records) {
+    const session = record.cliSessionId, when = record.lastActivityAt || 0
+    if (typeof record.sessionId === 'string' && session) cliOf.set(record.sessionId, session)
     if (session && when >= (latest.get(session)?.[0] ?? -1)) latest.set(session, [when, !!record.isArchived])
   }
-  return new Set([...latest].filter(([, [, archived]]) => archived).map(([session]) => session))
+  const parents = new Map<string, string>()
+  for (const record of records) {
+    const parent = cliOf.get(record.spawnedFrom?.sessionId)
+    if (record.cliSessionId && parent && parent !== record.cliSessionId && !record.lineageDetached) parents.set(record.cliSessionId, parent)
+  }
+  return { archived: new Set([...latest].filter(([, [, archived]]) => archived).map(([session]) => session)), parents }
 }
+
+/** Claude Code sessions archived in Claude Desktop, by CLI session ID. */
+export const claudeArchived = async (folder?: string) => (await claudeDesktop(folder)).archived
 
 /** Codex desktop's project name for each thread it filed under a project, by Codex session ID. */
 export async function codexProjects(state = join(codexHome(), '.codex-global-state.json')): Promise<Record<string, string>> {
@@ -132,7 +147,7 @@ export function antigravityFolder(transcript: string, home = homedir()): string 
   }
 }
 
-export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string> }
+export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; claudeParents?: Map<string, string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string> }
 
 /** The rows of `aiVault.listSessions` worth reading a Codex start folder for. */
 const needsStartFolder = (row: any) => row.agent === 'codex' && row.structuredSession?.workspaceId && String(row.filePath || '').endsWith('.jsonl')
@@ -143,7 +158,7 @@ const needsAntigravityFolder = (row: any) => row.agent === 'antigravity' && !row
 export function project(result: any, extras: Extras = {}): Catalog {
   if (result.cancelled) throw new Error('Orca cancelled its session history scan.')
   const records = new Map<string, History>()
-  const { codexMarks = {}, nativeMarks = {}, archivedClaude = new Set(), codexProjectNames = {}, startFolders = new Map() } = extras
+  const { codexMarks = {}, nativeMarks = {}, archivedClaude = new Set(), claudeParents = new Map<string, string>(), codexProjectNames = {}, startFolders = new Map() } = extras
   for (const row of result.sessions) {
     const identity: string = row.id
     // Resuming or switching accounts rewrites transcript files, so their file time moves without any new
@@ -164,6 +179,7 @@ export function project(result: any, extras: Extras = {}): Catalog {
     if (started) record.startCwd = started
     if (row.agent === 'codex' && codexProjectNames[row.sessionId]) record.codexProject = codexProjectNames[row.sessionId]
     if (row.agent === 'claude' && archivedClaude.has(row.sessionId)) record.archived = true
+    if (row.agent === 'claude' && claudeParents.has(row.sessionId)) record.parentSession = claudeParents.get(row.sessionId)
     if (record.hostId === 'local') {
       let schedule: Schedule | undefined = nativeMarks[owner.sessionId]
       if (row.agent === 'codex') {
@@ -200,13 +216,13 @@ export async function chatAgents(rpc: Rpc = call): Promise<Pick<Catalog, 'chatAg
 /** The full Agent Session History listing with schedules, archive flags and Codex project names. */
 export async function readCatalog(force = false, rpc: Rpc = call): Promise<Catalog> {
   try {
-    const [listing, marks, archived, names, agents] = await Promise.all([
+    const [listing, marks, desktop, names, agents] = await Promise.all([
       rpc('aiVault.listSessions', { unlimited: true, includeAntigravityIdeSessions: true, force }),
-      readMarks(rpc), claudeArchived(), codexProjects(), chatAgents(rpc)])
+      readMarks(rpc), claudeDesktop(), codexProjects(), chatAgents(rpc)])
     const paths: string[] = [...new Set<string>(listing.sessions.filter((row: any) => needsStartFolder(row) || needsAntigravityFolder(row)).map((row: any) => row.filePath))]
     const folders = await pooled(paths, 16, async path => path.endsWith('.jsonl') && !path.includes('.system_generated') ? startFolder(path) : antigravityFolder(path))
     const startFolders = new Map(paths.flatMap((path, i) => folders[i] ? [[path, folders[i]!] as const] : []))
-    return { ...project(listing, { codexMarks: marks.codex, nativeMarks: marks.native, archivedClaude: archived, codexProjectNames: names, startFolders }), ...agents }
+    return { ...project(listing, { codexMarks: marks.codex, nativeMarks: marks.native, archivedClaude: desktop.archived, claudeParents: desktop.parents, codexProjectNames: names, startFolders }), ...agents }
   } catch {
     throw new Error('Orca’s full session history could not be read.')
   }

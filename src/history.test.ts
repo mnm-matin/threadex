@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { antigravityFolder, chatAgents, claudeArchived, codexProjects, project, readOpenTabs, startFolder } from './history'
+import { antigravityFolder, chatAgents, claudeArchived, claudeDesktop, codexProjects, project, readOpenTabs, startFolder } from './history'
 import { codexMarks, orcaMarks } from './schedules'
 import type { Rpc } from './runtime'
 
@@ -146,4 +146,19 @@ test('an Antigravity conversation’s folder comes from its own metadata, since 
   assert.equal(antigravityFolder(transcript.replace(id, 'missing'), home), undefined)
   const row = { id: 'local:antigravity:' + id, sessionId: id, agent: 'antigravity', title: 't', cwd: null, filePath: transcript, messageCount: 3, previewMessages: [] }
   assert.equal(project({ sessions: [row] }, { startFolders: new Map([[transcript, '/Users/someone/My Project']]) }).sessions[0].startCwd, '/Users/someone/My Project')
+})
+
+test('Claude Desktop spawned sessions nest under their parent unless their lineage was detached', async () => {
+  const dir = join(folder(), 'a', 'o')
+  mkdirSync(dir, { recursive: true })
+  const write = (name: string, record: object) => writeFileSync(join(dir, name + '.json'), JSON.stringify(record))
+  write('p', { sessionId: 'local_p', cliSessionId: 'cli-p', lastActivityAt: 1 })
+  write('c', { sessionId: 'local_c', cliSessionId: 'cli-c', lastActivityAt: 1, spawnedFrom: { sessionId: 'local_p', sideSession: true } })
+  write('d', { sessionId: 'local_d', cliSessionId: 'cli-d', lastActivityAt: 1, lineageDetached: true, spawnedFrom: { sessionId: 'local_p' } })
+  write('x', { sessionId: 'local_x', cliSessionId: 'cli-x', lastActivityAt: 1, spawnedFrom: { sessionId: 'local_gone' } })
+  const { parents } = await claudeDesktop(join(dir, '..', '..'))
+  assert.deepEqual([...parents], [['cli-c', 'cli-p']])
+  const row = (sessionId: string) => ({ id: 'local:claude:' + sessionId, executionHostId: 'local', sessionId, agent: 'claude', title: sessionId, cwd: '/repo', updatedAt: '2026-11-01T00:00:00Z', messageCount: 2, previewMessages: [] })
+  const result = project({ sessions: [row('cli-p'), row('cli-c')] }, { claudeParents: parents })
+  assert.deepEqual(result.sessions.map(s => [s.sessionId, s.parentSession]), [['cli-p', undefined], ['cli-c', 'cli-p']])
 })

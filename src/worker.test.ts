@@ -303,6 +303,28 @@ test('history Orca will not resume in Chat is marked on its row: empty transcrip
   assert.match(blocked('ide')!, /new CLI conversation/)
   assert.match(blocked('acp')!, /new CLI conversation/)
   assert.equal(blocked('cli'), undefined)
+  const reference = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.reference
+  assert.deepEqual([reference('ide'), reference('acp'), reference('cli'), reference('empty')], [true, true, undefined, undefined])
+})
+
+test('Continue in CLI starts an Antigravity CLI conversation that reads the app transcript, in the same folder', async () => {
+  const transcript = '/Users/x/.gemini/antigravity/brain/1/.system_generated/logs/transcript_full.jsonl'
+  const row = { ...history[0], historyId: 'agy', sourceKey: 'agy', agent: 'antigravity', filePath: transcript, workspaceId: null, cwd: '/repo' }
+  const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false },
+    'agent.launch': { terminalId: 't' }, 'workspace.open': { opened: true } } })
+  const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>() => ({ worktrees: [] }) as T, {
+    read: async () => ({ links: [], prefs: {} }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
+  }, async () => ({ sessions: [row] }), undefined, noTabs) }, { host })
+  try {
+    const { groups } = await worker.request('threads.list')
+    const [thread] = groups[0].threads
+    assert.equal(thread.reference, true)
+    assert.deepEqual(await worker.request('threads.continueCli', { key: thread.key }), { notice: '' })
+    const [launch] = host.callsOf('agent.launch') as { agent: string; prompt: string; workspaceId: string }[]
+    assert.equal(launch.agent, 'antigravity')
+    assert.equal(launch.workspaceId, 'p::/repo')
+    assert.match(launch.prompt, new RegExp('^Review the chat transcript at "' + transcript.replace(/[/.]/g, '\\$&') + '"'))
+  } finally { await worker.deactivate() }
 })
 
 test('a search page from an older index restarts from the first page, and the panel is told to replace its hits', async () => {
@@ -337,4 +359,13 @@ test('copying the transcript path of a chat without a saved transcript explains 
     const { groups } = await worker.request('threads.list')
     await assert.rejects(worker.request('threads.copy', { key: groups[0].threads[0].key, field: 'path' }), /no saved transcript/)
   } finally { await worker.deactivate() }
+})
+
+test('a Claude session spawned from another in Claude Desktop is listed under it', () => {
+  const at = (sessionId: string, parentSession?: string): History => ({ ...history[0], sourceKey: sessionId, historyId: sessionId, sessionId, agent: 'claude',
+    title: sessionId, cwd: '/repo', workspaceId: null, ...(parentSession ? { parentSession } : {}) })
+  const [g] = groupThreads(projects, workspaces, [], [at('parent'), at('child', 'parent'), at('stray', 'missing'), at('loop', 'loop')])
+  const parentOf = (title: string) => g.threads.find(t => t.title === title)?.parentKey
+  const parent = g.threads.find(t => t.title === 'parent')!
+  assert.deepEqual([parentOf('parent'), parentOf('child'), parentOf('stray'), parentOf('loop')], [undefined, parent.key, undefined, undefined])
 })

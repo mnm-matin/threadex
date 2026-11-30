@@ -206,3 +206,7 @@ export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, ne
   await activate(session, workspace, rpc)
   return { sessionId: session, workspace: plain(workspace) }
 }
+
+/** What Orca sends to a new Antigravity CLI conversation that continues an app transcript (antigravityTranscriptReferencePrompt). */
+export const antigravityReferencePrompt = (filePath: string) =>
+  `Review the chat transcript at ${JSON.stringify(filePath)}. Confirm your understanding of the previous conversation and continue from where it left off. This starts a new CLI conversation using the original transcript as a reference.`
