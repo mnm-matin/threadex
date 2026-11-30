@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { adoptedSession, selector } from './open-chat'
 import { appData, call, type Rpc } from './runtime'
 import { codexHome, RANK, readMarks, type Marks } from './schedules'
@@ -108,10 +111,33 @@ export async function startFolder(path: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * The folder an Antigravity conversation was started in. Orca reports none for these sessions, but Antigravity keeps the
+ * workspace in each conversation's metadata (`conversations/<id>.db`, `trajectory_metadata_blob`). Opened read-only.
+ */
+export function antigravityFolder(transcript: string, home = homedir()): string | undefined {
+  // .../brain/<id>/.system_generated/logs/transcript_full.jsonl
+  const id = basename(dirname(dirname(dirname(transcript))))
+  const database = join(home, '.gemini', 'antigravity', 'conversations', id + '.db')
+  let db: DatabaseSync | undefined
+  try {
+    db = new DatabaseSync(database, { readOnly: true, timeout: 1000 })
+    const row = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get() as { data?: Uint8Array } | undefined
+    const uri = row?.data && /file:\/\/\/[\x21-\x7e]+/.exec(Buffer.from(row.data).toString('latin1'))?.[0]
+    return uri ? fileURLToPath(uri) : undefined
+  } catch {
+    return undefined
+  } finally {
+    db?.close()
+  }
+}
+
 export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string> }
 
 /** The rows of `aiVault.listSessions` worth reading a Codex start folder for. */
 const needsStartFolder = (row: any) => row.agent === 'codex' && row.structuredSession?.workspaceId && String(row.filePath || '').endsWith('.jsonl')
+/** Antigravity transcripts for which Orca reports no folder. */
+const needsAntigravityFolder = (row: any) => row.agent === 'antigravity' && !row.cwd && /[\\/]brain[\\/][^\\/]+[\\/]\.system_generated[\\/]/.test(String(row.filePath || ''))
 
 /** Sidebar records from Orca's Agent Session History listing and the read-only extras. */
 export function project(result: any, extras: Extras = {}): Catalog {
@@ -134,7 +160,7 @@ export function project(result: any, extras: Extras = {}): Catalog {
     records.set(identity, record)
     // Orca refuses to resume a transcript without a single turn (isAiVaultSessionResumableContent).
     if (!row.messageCount && !(row.previewMessages || []).some((m: any) => m.role === 'user' || m.role === 'assistant')) record.empty = true
-    const started = needsStartFolder(row) && startFolders.get(row.filePath)
+    const started = (needsStartFolder(row) || needsAntigravityFolder(row)) && startFolders.get(row.filePath)
     if (started) record.startCwd = started
     if (row.agent === 'codex' && codexProjectNames[row.sessionId]) record.codexProject = codexProjectNames[row.sessionId]
     if (row.agent === 'claude' && archivedClaude.has(row.sessionId)) record.archived = true
@@ -177,8 +203,8 @@ export async function readCatalog(force = false, rpc: Rpc = call): Promise<Catal
     const [listing, marks, archived, names, agents] = await Promise.all([
       rpc('aiVault.listSessions', { unlimited: true, includeAntigravityIdeSessions: true, force }),
       readMarks(rpc), claudeArchived(), codexProjects(), chatAgents(rpc)])
-    const paths: string[] = [...new Set<string>(listing.sessions.filter(needsStartFolder).map((row: any) => row.filePath))]
-    const folders = await pooled(paths, 16, startFolder)
+    const paths: string[] = [...new Set<string>(listing.sessions.filter((row: any) => needsStartFolder(row) || needsAntigravityFolder(row)).map((row: any) => row.filePath))]
+    const folders = await pooled(paths, 16, async path => path.endsWith('.jsonl') && !path.includes('.system_generated') ? startFolder(path) : antigravityFolder(path))
     const startFolders = new Map(paths.flatMap((path, i) => folders[i] ? [[path, folders[i]!] as const] : []))
     return { ...project(listing, { codexMarks: marks.codex, nativeMarks: marks.native, archivedClaude: archived, codexProjectNames: names, startFolders }), ...agents }
   } catch {

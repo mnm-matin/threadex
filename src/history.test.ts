@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { chatAgents, claudeArchived, codexProjects, project, readOpenTabs, startFolder } from './history'
+import { antigravityFolder, chatAgents, claudeArchived, codexProjects, project, readOpenTabs, startFolder } from './history'
 import { codexMarks, orcaMarks } from './schedules'
 import type { Rpc } from './runtime'
 
@@ -130,4 +130,20 @@ test('the picker offers the agents Orca lists', async () => {
     : { settings: { defaultTuiAgent: 'codex', agentDefaultSurface: 'chat', theme: 'dark' } }
   assert.deepEqual(await chatAgents(rpc), { chatAgents: ['codex'], launchSettings: { defaultTuiAgent: 'codex', agentDefaultSurface: 'chat' } })
   assert.deepEqual(await chatAgents(async () => { throw new Error('unknown method') }), {})
+})
+
+test('an Antigravity conversation’s folder comes from its own metadata, since Orca reports none', () => {
+  const home = folder()
+  const id = '7dff8a72-b0d7-4539-bcc4-a0d4d84b5b05'
+  mkdirSync(join(home, '.gemini', 'antigravity', 'conversations'), { recursive: true })
+  const db = new DatabaseSync(join(home, '.gemini', 'antigravity', 'conversations', id + '.db'))
+  db.exec('CREATE TABLE trajectory_metadata_blob (id text DEFAULT "main", data blob, PRIMARY KEY (id))')
+  db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('main', Buffer.concat([Buffer.from([10, 40]),
+    Buffer.from('file:///Users/someone/My%20Project'), Buffer.from([18, 3]), Buffer.from('file:///Users/someone/other')]))
+  db.close()
+  const transcript = join(home, '.gemini', 'antigravity', 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl')
+  assert.equal(antigravityFolder(transcript, home), '/Users/someone/My Project')
+  assert.equal(antigravityFolder(transcript.replace(id, 'missing'), home), undefined)
+  const row = { id: 'local:antigravity:' + id, sessionId: id, agent: 'antigravity', title: 't', cwd: null, filePath: transcript, messageCount: 3, previewMessages: [] }
+  assert.equal(project({ sessions: [row] }, { startFolders: new Map([[transcript, '/Users/someone/My Project']]) }).sessions[0].startCwd, '/Users/someone/My Project')
 })

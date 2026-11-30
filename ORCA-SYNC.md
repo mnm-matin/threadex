@@ -60,3 +60,4 @@ Orca reads none of these. Its Automations tab lists only Orca's own automations 
   - `.codex-global-state.json`
   - `sqlite/codex.db`
 - Claude Desktop's `claude-code-sessions/*.json`
+- `~/.gemini/antigravity/conversations/<id>.db` (`trajectory_metadata_blob`), for the folder an Antigravity conversation started in, because Orca reports none. If Orca starts reporting `cwd` for these sessions, drop `antigravityFolder` in `src/history.ts`.

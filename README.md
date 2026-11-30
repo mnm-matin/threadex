@@ -106,6 +106,7 @@ It reads, and never modifies, these files that belong to other apps:
 - the first line of each Codex transcript that has an Orca chat, for the folder the conversation started in;
 - `.codex-global-state.json` and `sqlite/codex.db` in `CODEX_HOME` (default `~/.codex`), for Codex desktop project names and which threads have schedules;
 - Claude Desktop’s `claude-code-sessions` records, for which sessions are archived.
+- Antigravity’s `conversations/<id>.db` metadata, for the folder an Antigravity conversation started in (Orca reports none).
 
 It writes:
 
