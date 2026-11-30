@@ -264,8 +264,16 @@ main.stale {
   text-align: left;
   padding: 5px 8px 5px 21px;
 }
+/* A message about the last click must stay visible however far the list is scrolled. */
 #status:not(:empty) {
-  padding: 4px 5px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface, var(--orca-background, Canvas));
+  box-shadow: 0 1px 0 var(--orca-border, rgb(127 127 127 / 0.25));
+  color: var(--fg);
 }
 #searchbox,
 .editor {

@@ -64,6 +64,7 @@ async function sidebar(t, { ready = 'Parent chat' } = {}) {
           }
           if (name === 'threads.list') return { groups: [group, second], prefs, notices: [] }
           if (name === 'threads.agents') return { agents: [{ id: 'codex', name: 'Codex', default: true }] }
+          if (name === 'threads.open') return { notice: 'Orca can only continue this Antigravity transcript in a new CLI conversation, not in Chat.' }
           if (name === 'threads.new') { window.created.push(input); return { notice: '' } }
           if (name === 'threads.pref') {
             prefs[input.key] = input.value
@@ -191,6 +192,18 @@ test('a project moves into a section the user creates and names, as in the Codex
   await button('Actions for Clients').click()
   await item('Delete section').click()
   await page.locator('.line.section-head').waitFor({ state: 'detached' })
+})
+
+test('a message about a clicked row stays in view when the list is scrolled', async (t) => {
+  const { page, button } = await sidebar(t)
+  await page.evaluate(() => { document.querySelector('main').style.paddingBottom = '3000px' })
+  await button('Second chat').scrollIntoViewIfNeeded()
+  await page.evaluate(() => window.scrollTo(0, 400))
+  await button('Second chat').click()
+  const status = page.getByRole('status')
+  await status.getByText('new CLI conversation').waitFor()
+  const top = await status.evaluate((el) => el.getBoundingClientRect().top)
+  assert.ok(top >= 0 && top < 40, 'status should be pinned to the top of the viewport, was at ' + top)
 })
 
 test('a list that fails before its first load offers Try again in place of the rows', async (t) => {
