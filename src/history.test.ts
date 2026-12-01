@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { antigravityFolder, chatAgents, claudeArchived, claudeDesktop, codexProjects, project, readOpenTabs, startFolder } from './history'
+import { antigravityFolder, antigravityTitles, chatAgents, claudeArchived, claudeDesktop, codexProjects, project, readOpenTabs, startFolder } from './history'
 import { codexMarks, orcaMarks } from './schedules'
 import type { Rpc } from './runtime'
 
@@ -171,4 +171,18 @@ test('Claude Desktop spawned sessions nest under their parent unless their linea
   const row = (sessionId: string) => ({ id: 'local:claude:' + sessionId, executionHostId: 'local', sessionId, agent: 'claude', title: sessionId, cwd: '/repo', updatedAt: '2026-11-01T00:00:00Z', messageCount: 2, previewMessages: [] })
   const result = project({ sessions: [row('cli-p'), row('cli-c')] }, { claudeParents: parents })
   assert.deepEqual(result.sessions.map(s => [s.sessionId, s.parentSession]), [['cli-p', undefined], ['cli-c', 'cli-p']])
+})
+
+test('Antigravity conversations take the title Antigravity gave them, when it has one', async () => {
+  const home = folder()
+  const annotations = join(home, '.gemini', 'antigravity', 'annotations')
+  mkdirSync(annotations, { recursive: true })
+  writeFileSync(join(annotations, 'a1.pbtxt'), 'title:"Software Release Status And Plan"  last_user_view_time:{seconds:1}')
+  writeFileSync(join(annotations, 'a2.pbtxt'), 'title:"Caf\\303\\251 \\"menu\\""')
+  writeFileSync(join(annotations, 'a3.pbtxt'), 'last_user_view_time:{seconds:1}')
+  const titles = await antigravityTitles(home)
+  assert.deepEqual([...titles].sort(), [['a1', 'Software Release Status And Plan'], ['a2', 'Café "menu"']])
+  const row = { id: 'local:antigravity:a1', executionHostId: 'local', sessionId: 'a1', agent: 'antigravity', title: 'where are we at with the release?', cwd: null, messageCount: 2, previewMessages: [] }
+  assert.equal(project({ sessions: [row] }, { antigravityTitles: titles }).sessions[0].title, 'Software Release Status And Plan')
+  assert.equal(project({ sessions: [row] }).sessions[0].title, 'where are we at with the release?')
 })

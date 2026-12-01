@@ -60,4 +60,5 @@ Orca reads none of these. Its Automations tab lists only Orca's own automations 
   - `.codex-global-state.json`
   - `sqlite/codex.db`
 - Claude Desktop's `claude-code-sessions/*.json`, for archived sessions and which session each was spawned from (`spawnedFrom`, ignored when `lineageDetached`)
+- `~/.gemini/antigravity*/annotations/<id>.pbtxt`, for the title Antigravity gave a conversation (Orca uses the first message). If Orca starts using it, drop `antigravityTitles`.
 - `~/.gemini/antigravity/conversations/<id>.db` (`trajectory_metadata_blob`), for the folder an Antigravity conversation started in, because Orca reports none. If Orca starts reporting `cwd` for these sessions, drop `antigravityFolder` in `src/history.ts`.

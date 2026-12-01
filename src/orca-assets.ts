@@ -47,14 +47,17 @@ function read(assets: string): OrcaAssets {
   }
 
   // The module that picks an agent's icon: its `agent === 'codex'` branch and its map of image icons.
-  const picker = find(s => /if\(n===`codex`\)\{let e;return/.test(s) && /_n=\{grok:/.test(s))
+  // Minified names change with every Orca build, so nothing below depends on them.
+  const picker = find(s => /if\(n===`codex`\)\{let e;return/.test(s) && /[\w$]+=\{grok:/.test(s) && /\{agent:n,size:r,className:i\}/.test(s))
   const catalogName = files.find(f => /^agent-catalog-.*\.js$/.test(f))
   if (!catalogName) throw new Error('Orca changed its icon code; update src/orca-assets.ts.')
   const catalog = read(catalogName)
 
   // Orca's AgentIcon: agent -> imported component name, in the order it checks them.
-  const body = picker.slice(picker.search(/function \w+\(e\)\{let t=\(0,\w+\.c\)\(\d+\),\{agent:n,size:r,className:i\}/))
-  const branches = [...body.slice(0, body.indexOf('let o;')).matchAll(/if\(((?:n===`[^`]+`(?:\|\|)?)+)\)\{let e;return[^]*?jsx\)\((\w+),/g)]
+  const body = picker.slice(picker.search(/function [\w$]+\(e\)\{let t=\(0,[\w$]+\.c\)\(\d+\),\{agent:n,size:r,className:i\}/))
+  // The component branches end where the catalog lookup for image icons starts.
+  const lookup = body.search(/\.find\(e=>e\.id===n\)/)
+  const branches = [...body.slice(0, lookup > 0 ? lookup : body.indexOf('let o;')).matchAll(/if\(((?:n===`[^`]+`(?:\|\|)?)+)\)\{let e;return[^]*?jsx\)\(([\w$]+),/g)]
     .map(([, test, component]) => ({ agents: [...test.matchAll(/`([^`]+)`/g)].map(m => m[1]), component }))
   const imports = Object.fromEntries([...picker.matchAll(/import\{([^}]*)\}from"\.\/(agent-catalog-[^"]+)"/g)]
     .flatMap(([, list]) => list.split(',').map(x => x.split(' as ')).map(([from, as]) => [as ?? from, from])))
@@ -75,7 +78,7 @@ function read(assets: string): OrcaAssets {
   }
   if (!svgs.codex || !svgs.claude) throw new Error('Orca changed its icon code; update src/orca-assets.ts.')
   // The letter icon Orca falls back to, with the letter left as a placeholder.
-  const letterName = picker.match(/jsx\)\((\w+),\{letter:`\?`/)?.[1] ?? ''
+  const letterName = picker.match(/jsx\)\(([\w$]+),\{letter:`\?`/)?.[1] ?? ''
   const letter = render(letterName, { letter: '{letter}' })
 
   // Image icons: the catalog's iconUrl, then the picker's own map.
@@ -84,7 +87,7 @@ function read(assets: string): OrcaAssets {
     return m?.[1]
   }
   const images: Record<string, string> = {}
-  const map = picker.match(/_n=\{([^}]*)\}/)?.[1] ?? ''
+  const map = picker.match(/[\w$]+=\{(grok:[^}]*)\}/)?.[1] ?? ''
   for (const [, key, raw] of map.matchAll(/"?([\w-]+)"?:(`[^`]*`|\w+)/g))
     images[key] = raw.startsWith('`') ? raw.slice(1, -1) : value(picker, raw) ?? ''
   const labels: Record<string, string> = {}

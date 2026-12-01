@@ -147,7 +147,41 @@ export function antigravityFolder(transcript: string, home = homedir()): string 
   }
 }
 
-export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; claudeParents?: Map<string, string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string> }
+/**
+ * The titles Antigravity gives its conversations ("Software Release Status And Plan"), by conversation ID. Orca titles
+ * these sessions with their first message instead. Read from `annotations/<id>.pbtxt` under each Antigravity home.
+ */
+export async function antigravityTitles(home = homedir()): Promise<Map<string, string>> {
+  const titles = new Map<string, string>()
+  for (const root of ['antigravity', 'antigravity-cli', 'antigravity-ide']) {
+    const folder = join(home, '.gemini', root, 'annotations')
+    const names = (await readdir(folder).catch(() => [] as string[])).filter(name => name.endsWith('.pbtxt'))
+    const texts = await pooled(names, 16, name => readFile(join(folder, name), 'utf8').catch(() => ''))
+    names.forEach((name, i) => {
+      const title = pbtxtString(/^title:\s*"((?:[^"\\]|\\.)*)"/m.exec(texts[i])?.[1])
+      if (title && !titles.has(name.slice(0, -6))) titles.set(name.slice(0, -6), title)
+    })
+  }
+  return titles
+}
+
+/** A protobuf text-format string: escapes and octal UTF-8 bytes. */
+function pbtxtString(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined
+  const bytes: number[] = []
+  const simple: Record<string, number> = { n: 10, t: 9, r: 13, '"': 34, "'": 39, '\\': 92 }
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] !== '\\') { bytes.push(...Buffer.from(raw[i], 'utf8')); continue }
+    const octal = /^[0-7]{1,3}/.exec(raw.slice(i + 1))?.[0]
+    if (octal) { bytes.push(parseInt(octal, 8)); i += octal.length; continue }
+    const hex = /^x([0-9a-fA-F]{1,2})/.exec(raw.slice(i + 1))
+    if (hex) { bytes.push(parseInt(hex[1], 16)); i += hex[0].length; continue }
+    bytes.push(simple[raw[i + 1]] ?? raw.charCodeAt(i + 1)); i++
+  }
+  return Buffer.from(bytes).toString('utf8').trim() || undefined
+}
+
+export interface Extras { codexMarks?: Marks; nativeMarks?: Marks; archivedClaude?: Set<string>; claudeParents?: Map<string, string>; codexProjectNames?: Record<string, string>; startFolders?: Map<string, string>; antigravityTitles?: Map<string, string> }
 
 /** The rows of `aiVault.listSessions` worth reading a Codex start folder for. */
 const needsStartFolder = (row: any) => row.agent === 'codex' && row.structuredSession?.workspaceId && String(row.filePath || '').endsWith('.jsonl')
@@ -158,7 +192,7 @@ const needsAntigravityFolder = (row: any) => row.agent === 'antigravity' && !row
 export function project(result: any, extras: Extras = {}): Catalog {
   if (result.cancelled) throw new Error('Orca cancelled its session history scan.')
   const records = new Map<string, History>()
-  const { codexMarks = {}, nativeMarks = {}, archivedClaude = new Set(), claudeParents = new Map<string, string>(), codexProjectNames = {}, startFolders = new Map() } = extras
+  const { codexMarks = {}, nativeMarks = {}, archivedClaude = new Set(), claudeParents = new Map<string, string>(), codexProjectNames = {}, startFolders = new Map(), antigravityTitles: agyTitles = new Map<string, string>() } = extras
   for (const row of result.sessions) {
     const identity: string = row.id
     // Resuming or switching accounts rewrites transcript files, so their file time moves without any new
@@ -168,7 +202,7 @@ export function project(result: any, extras: Extras = {}): Catalog {
     if (records.has(identity) && updated <= records.get(identity)!.updatedAt) continue
     const owner = row.structuredSession || {}
     const record: History = { sessionId: row.sessionId, historyId: identity, sourceKey: createHash('sha256').update(identity).digest('hex'),
-      agent: row.agent, title: row.title || row.agent, hostId: row.executionHostId || 'local', updatedAt: updated,
+      agent: row.agent, title: (row.agent === 'antigravity' && agyTitles.get(row.sessionId)) || row.title || row.agent, hostId: row.executionHostId || 'local', updatedAt: updated,
       cwd: row.cwd ?? null, cwdAliases: row.cwdAliases || [], filePath: row.filePath ?? null, codexHome: row.codexHome ?? null,
       workspaceId: owner.workspaceId ?? null, nativeId: owner.sessionId ?? null,
       createdAt: millis(row.createdAt) || updated, adoptId: adoptedSession(identity) }
@@ -216,13 +250,13 @@ export async function chatAgents(rpc: Rpc = call): Promise<Pick<Catalog, 'chatAg
 /** The full Agent Session History listing with schedules, archive flags and Codex project names. */
 export async function readCatalog(force: boolean, includeSchedules: boolean, rpc: Rpc = call): Promise<Catalog> {
   try {
-    const [listing, marks, desktop, names, agents] = await Promise.all([
+    const [listing, marks, desktop, names, agents, agyTitles] = await Promise.all([
       rpc('aiVault.listSessions', { unlimited: true, includeAntigravityIdeSessions: true, force }),
-      includeSchedules ? readMarks(rpc) : undefined, claudeDesktop(), codexProjects(), chatAgents(rpc)])
+      includeSchedules ? readMarks(rpc) : undefined, claudeDesktop(), codexProjects(), chatAgents(rpc), antigravityTitles()])
     const paths: string[] = [...new Set<string>(listing.sessions.filter((row: any) => needsStartFolder(row) || needsAntigravityFolder(row)).map((row: any) => row.filePath))]
     const folders = await pooled(paths, 16, async path => path.endsWith('.jsonl') && !path.includes('.system_generated') ? startFolder(path) : antigravityFolder(path))
     const startFolders = new Map(paths.flatMap((path, i) => folders[i] ? [[path, folders[i]!] as const] : []))
-    return { ...project(listing, { codexMarks: marks?.codex, nativeMarks: marks?.native, archivedClaude: desktop.archived, claudeParents: desktop.parents, codexProjectNames: names, startFolders }), ...agents }
+    return { ...project(listing, { codexMarks: marks?.codex, nativeMarks: marks?.native, archivedClaude: desktop.archived, claudeParents: desktop.parents, codexProjectNames: names, startFolders, antigravityTitles: agyTitles }), ...agents }
   } catch {
     throw new Error('Orca’s full session history could not be read.')
   }
