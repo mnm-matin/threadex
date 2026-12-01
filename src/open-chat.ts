@@ -154,6 +154,8 @@ function canonicalUuid(value: string) {
 export interface NativeChatTarget {
   agent: string; workspace: string; nativeId?: string; newSessionId?: string; session?: string; historyId?: string
   filePath?: string; codexHome?: string | null
+  /** With `newSessionId`: the new chat's first message. */
+  firstMessage?: string
 }
 
 /** Opens the chat and resolves with its native session ID and the workspace that holds it. */
@@ -164,11 +166,12 @@ export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, ne
     const shown = await reveal(session, rpc, true)
     if (shown) return shown
     const { workspace } = item
-    const fields = { worktree: selector(workspace), agent: item.agent }
+    const fields: Fields = { worktree: selector(workspace), agent: item.agent }
     const support = await rpc('agentSession.createSupport', fields)
     if (!support.supported) {
       throw new Error(support.reason ? unavailable(support.reason, item.agent) : `Orca cannot create a native ${item.agent} chat in this workspace.`)
     }
+    if (item.firstMessage) fields.firstMessage = { clientMessageId: session, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: item.firstMessage }] } }
     await create(session, fields)
     await activate(session, workspace, rpc)
     return { sessionId: session, workspace: plain(workspace) }
@@ -207,6 +210,10 @@ export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, ne
   return { sessionId: session, workspace: plain(workspace) }
 }
 
-/** What Orca sends to a new Antigravity CLI conversation that continues an app transcript (antigravityTranscriptReferencePrompt). */
+/**
+ * The first message of a chat that continues an Antigravity app transcript. Orca cannot resume those in Chat, and its
+ * Continue in CLI starts a new conversation with this prompt (antigravityTranscriptReferencePrompt); Threadex starts the
+ * new conversation as a chat instead.
+ */
 export const antigravityReferencePrompt = (filePath: string) =>
-  `Review the chat transcript at ${JSON.stringify(filePath)}. Confirm your understanding of the previous conversation and continue from where it left off. This starts a new CLI conversation using the original transcript as a reference.`
+  `Review the chat transcript at ${JSON.stringify(filePath)}. Confirm your understanding of the previous conversation and continue from where it left off. This starts a new conversation using the original transcript as a reference.`

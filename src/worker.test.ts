@@ -1,4 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import type { NativeChatTarget } from './open-chat'
 import { threadWorker } from './worker'
 import { groupThreads, type History } from './model'
 import { history, live, projects, workspaces } from './fixtures'
@@ -300,30 +301,37 @@ test('history Orca will not resume in Chat is marked on its row: empty transcrip
   const blocked = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.blocked
   assert.match(blocked('empty')!, /no messages/)
   assert.equal(blocked('held'), undefined)
-  assert.match(blocked('ide')!, /new CLI conversation/)
-  assert.match(blocked('acp')!, /new CLI conversation/)
+  assert.equal(blocked('ide'), undefined)
+  assert.equal(blocked('acp'), undefined)
   assert.equal(blocked('cli'), undefined)
   const reference = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.reference
   assert.deepEqual([reference('ide'), reference('acp'), reference('cli'), reference('empty')], [true, true, undefined, undefined])
 })
 
-test('Continue in CLI starts an Antigravity CLI conversation that reads the app transcript, in the same folder', async () => {
+test('an Antigravity app transcript continues in a new Antigravity chat that reads it, and reopens that same chat', async () => {
   const transcript = '/Users/x/.gemini/antigravity/brain/1/.system_generated/logs/transcript_full.jsonl'
   const row = { ...history[0], historyId: 'agy', sourceKey: 'agy', agent: 'antigravity', filePath: transcript, workspaceId: null, cwd: '/repo' }
-  const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false },
-    'agent.launch': { terminalId: 't' }, 'workspace.open': { opened: true } } })
-  const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>() => ({ worktrees: [] }) as T, {
+  const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false }, 'workspace.open': { opened: true } } })
+  const targets: NativeChatTarget[] = []
+  const renames: string[][] = []
+  const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>(args: string[]) => { if (args[0] === 'chat') renames.push(args); return { worktrees: [] } as T }, {
     read: async () => ({ links: [], prefs: { fullHistory: true } }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
-  }, async () => ({ sessions: [row] }), undefined, noTabs) }, { host })
+  }, async () => ({ sessions: [row] }), async target => { targets.push(target); return { sessionId: target.newSessionId || target.nativeId!, workspace: target.workspace } }, noTabs) }, { host })
   try {
     const { groups } = await worker.request('threads.list')
     const [thread] = groups[0].threads
     assert.equal(thread.reference, true)
-    assert.deepEqual(await worker.request('threads.continueCli', { key: thread.key }), { notice: '' })
-    const [launch] = host.callsOf('agent.launch') as { agent: string; prompt: string; workspaceId: string }[]
-    assert.equal(launch.agent, 'antigravity')
-    assert.equal(launch.workspaceId, 'p::/repo')
-    assert.match(launch.prompt, new RegExp('^Review the chat transcript at "' + transcript.replace(/[/.]/g, '\\$&') + '"'))
+    assert.equal(thread.blocked, undefined)
+    await worker.request('threads.open', { key: thread.key })
+    await worker.request('threads.open', { key: thread.key })
+    // Each open also reselects the chat's tab after showing its workspace.
+    const creates = targets.filter(t => t.newSessionId)
+    assert.equal(creates.length, 2)
+    assert.equal(creates[0].agent, 'antigravity')
+    assert.equal(creates[0].workspace, 'p::/repo')
+    assert.equal(creates[0].newSessionId, creates[1].newSessionId, 'the same chat every time')
+    assert.match(creates[0].firstMessage!, /^Review the chat transcript at "\/Users\/x\/\.gemini\/antigravity\/brain\/1\//)
+    assert.equal(renames[0].at(-1), thread.title)
   } finally { await worker.deactivate() }
 })
 

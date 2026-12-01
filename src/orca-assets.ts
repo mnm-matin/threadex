@@ -83,16 +83,16 @@ function read(assets: string): OrcaAssets {
 
   // Image icons: the catalog's iconUrl, then the picker's own map.
   const value = (text: string, name: string) => {
-    const m = text.match(new RegExp(`[,;{\\s]${name}=\`([^\`]*)\``))
+    const m = text.match(new RegExp(`[,;{\\s]${name.replace(/\$/g, '\\$')}=\`([^\`]*)\``))
     return m?.[1]
   }
   const images: Record<string, string> = {}
   const map = picker.match(/[\w$]+=\{(grok:[^}]*)\}/)?.[1] ?? ''
-  for (const [, key, raw] of map.matchAll(/"?([\w-]+)"?:(`[^`]*`|\w+)/g))
+  for (const [, key, raw] of map.matchAll(/"?([\w-]+)"?:(`[^`]*`|[\w$]+)/g))
     images[key] = raw.startsWith('`') ? raw.slice(1, -1) : value(picker, raw) ?? ''
   const labels: Record<string, string> = {}
   for (const [, id, rest] of catalog.matchAll(/\{id:`([^`]+)`,label:\w+\(`[^`]*`,`([^`]*)`\)/g)) labels[id] = rest
-  for (const [, id, icon] of catalog.matchAll(/\{id:`([^`]+)`,label:[^{}]*?iconUrl:(\w+)/g)) images[id] = value(catalog, icon) ?? ''
+  for (const [, id, icon] of catalog.matchAll(/\{id:`([^`]+)`,label:[^{}]*?iconUrl:([\w$]+)/g)) images[id] = value(catalog, icon) ?? ''
   for (const key of Object.keys(images)) if (!images[key] || svgs[key]) delete images[key]
 
   // Which history rows a chat can take over: Orca's CLI_CONVERSATION_ADOPTING_AGENTS (row agent -> chat agents).

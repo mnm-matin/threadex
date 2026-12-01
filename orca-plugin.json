@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "threadex",
   "name": "Threadex",
-  "version": "0.22.2",
+  "version": "0.22.3",
   "description": "Organize agent threads by project. Reads local session previews for activity times and automation records for schedule badges.",
   "engines": { "orca": ">=1.4.278" },
   "execution": "trusted-worker",

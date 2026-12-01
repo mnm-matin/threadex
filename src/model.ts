@@ -39,7 +39,7 @@ export interface Thread {
   archived?: boolean
   /** Why Orca cannot open this conversation in Chat. */
   blocked?: string
-  /** An Antigravity app transcript: Orca can only continue it in a new CLI conversation that reads it. */
+  /** An Antigravity app transcript, which Orca cannot resume in Chat; opening it continues it in a new chat that reads it. */
   reference?: true
 }
 /** `scratch` groups collect conversations recorded in temporary or home folders. */
@@ -275,7 +275,6 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     // As Sessions & History decides (ai-vault-session-resume-in-chat.ts); a chat Orca already holds reopens instead.
     const blocked = host === 'local' && (chatAdopters && !Object.hasOwn(chatAdopters, h.agent) ? `Orca can’t open ${h.agent} history in Chat.`
       : nativeId ? ''
-      : h.agent === 'antigravity' && antigravityReference(h.filePath) ? 'Orca can only continue this Antigravity transcript in a new CLI conversation, not in Chat.'
       : h.empty ? 'This conversation has no messages yet, so Orca can’t resume it in Chat.'
       : !wid && (group.scratch || !folder) ? 'This conversation was recorded outside a project folder, so Orca can’t resume it in Chat.' : '')
     const row: Thread = { key: id, title: h.title.trim() || h.agent, agent: h.agent, state: 'saved',

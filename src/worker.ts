@@ -4,7 +4,7 @@ import { readCatalog, readOpenTabs, type Catalog } from './history'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { copyText, runOrca } from './cli'
-import { antigravityReferencePrompt, openNativeChat } from './open-chat'
+import { adoptedSession, antigravityReferencePrompt, openNativeChat } from './open-chat'
 import { launchMenu } from './launch-menu'
 import { orcaAssets } from './orca-assets'
 import { setupSubthreads } from './subthreads'
@@ -137,6 +137,7 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     return ''
   }
   async function open(thread: Thread, group: Group) {
+    if (thread.reference && group.host === 'local') return continueInChat(thread, group)
     const notice = unopenable(thread, group)
     if (notice) return { notice }
     const saved = thread.historyId ? cached?.catalog.sessions.find(h => h.historyId === thread.historyId) : undefined
@@ -148,6 +149,25 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     }
     const chat = await openIn({ agent: thread.agent, workspace, nativeId: thread.nativeId, session: thread.session,
       historyId: thread.historyId, filePath: saved?.filePath, codexHome: saved?.codexHome })
+    return { notice: '', sessionId: chat?.sessionId }
+  }
+
+  /**
+   * An Antigravity app transcript continues in a new Antigravity chat whose first message points it at the transcript.
+   * The chat's ID comes from the transcript's, so opening the row again reopens that same chat.
+   */
+  async function continueInChat(thread: Thread, group: Group) {
+    const path = cached?.catalog.sessions.find(h => h.historyId === thread.historyId)?.filePath
+    if (!path) return { notice: 'Orca has no saved transcript for this conversation.' }
+    let workspace = thread.workspace || group.target || ''
+    if (!workspace) {
+      const folder = thread.folder || group.path
+      if (!folder) return { notice: 'Orca could not identify the folder for this conversation.' }
+      workspace = await register(folder)
+    }
+    const chat = await openIn({ agent: 'antigravity', workspace, newSessionId: adoptedSession('antigravity-continue:' + thread.historyId),
+      firstMessage: antigravityReferencePrompt(path) })
+    if (chat?.sessionId) await cli(['chat', 'rename', '--session', chat.sessionId, '--name', thread.title]).catch(() => undefined)
     return { notice: '', sessionId: chat?.sessionId }
   }
 
@@ -187,25 +207,6 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
     return { target, agents: launchMenu(agents, cached?.catalog, Object.keys(orcaAssets()?.labels ?? {})) }
   }
   orca.panels.handle('threads.agents', async ({ key, workspace }) => ({ agents: (await newChatTarget(key, workspace)).agents }))
-  // As Sessions & History's Continue in CLI: a new Antigravity CLI conversation in the same folder that reads the transcript.
-  orca.panels.handle('threads.continueCli', ({ key }) => noticed(async () => {
-    for (const g of snapshot.groups) {
-      const thread = g.threads.find(t => t.key === key && t.reference)
-      if (!thread) continue
-      const path = cached?.catalog.sessions.find(h => h.historyId === thread.historyId)?.filePath
-      if (!path) return 'Orca has no saved transcript for this conversation.'
-      let workspace = thread.workspace || g.target || ''
-      if (!workspace) {
-        const folder = thread.folder || g.path
-        if (!folder) return 'Orca could not identify the folder for this conversation.'
-        workspace = await register(folder)
-      }
-      await orca.host.call('agent.launch', { workspaceId: workspace, agent: 'antigravity', prompt: antigravityReferencePrompt(path) })
-      await orca.host.call('workspace.open', { workspaceId: workspace })
-      return ''
-    }
-    throw new Error('Refresh to locate this thread.')
-  }))
   orca.panels.handle('threads.new', ({ key, sessionId, workspace, agent }) => noticed(async () => {
     const { target, agents } = await newChatTarget(key, workspace)
     const chosen = agents.find(a => agent ? a.id === agent : a.default)

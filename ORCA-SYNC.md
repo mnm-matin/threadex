@@ -18,7 +18,7 @@ These are in `src/orca-assets.ts`, and its test fails if Orca moves them.
 - **New-agent menu rules** (`buildNewTabAgentMenuRows`)
 - **Which history rows open in Chat** (`resolveAiVaultSessionResumeInChatEligibility`, `isAntigravityReferenceSession`)
 - **Whether a folder sits in a workspace** (`aiVaultSessionCwdInWorkspace`)
-- **Continue in CLI for Antigravity app transcripts** (`antigravityTranscriptReferencePrompt`, and `isAntigravityReferenceSession` for which rows get it). Orca runs `agy --prompt-interactive <prompt>`; Threadex starts the agent with that prompt through `agent.launch`.
+- **Antigravity app transcripts** (`isAntigravityReferenceSession` for which rows, `antigravityTranscriptReferencePrompt` for the prompt). Orca offers Continue in CLI; Threadex sends the same prompt as the first message of a new Antigravity chat.
 - **Error messages when Orca refuses to resume a session** (Sessions & History resume-in-chat launch)
 - **Sessions & History list behaviour:**
   - relative timestamps

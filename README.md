@@ -47,7 +47,7 @@ An independent plugin, not made by OpenAI, Anthropic or the Orca team. MIT licen
 
 - Conversations from SSH or paired hosts are listed but open only on the computer that recorded them.
 - Orca keeps one native chat per conversation and cannot move a chat between workspaces.
-- Antigravity conversations from the Antigravity app (not its CLI) can't open in Chat, because Orca can't resume them there. Their menu offers **Continue in CLI**, which starts a new Antigravity CLI conversation that reads the old transcript, as Orca's Sessions & History does.
+- Orca can't resume conversations from the Antigravity app (not its CLI) in Chat. Opening one in Threadex starts a new Antigravity chat whose first message points it at the old transcript; opening it again returns to that chat.
 - Claude sessions spawned from another session in Claude Desktop are nested under it, using Desktop's own records.
 - Some features use Orca runtime methods that are not a published interface (see below), so an Orca update can break them until Threadex catches up.
 
