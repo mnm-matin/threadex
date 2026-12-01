@@ -475,7 +475,7 @@ async function task(row: Row, action: 'brief' | 'start' | 'dismiss') {
     }
     const reply = await request('threads.task', { key: row.t.key, action })
     warning = reply.notice || ''
-    brief = action === 'brief' ? { key: row.t.key, text: reply.brief || 'Empty chat' } : undefined
+    brief = action === 'brief' ? { key: row.t.key, text: [reply.brief || 'Empty chat', reply.background && `Background: ${reply.background}`].filter(Boolean).join('\n\n') } : undefined
     if (action !== 'brief') await refresh()
   })
 }

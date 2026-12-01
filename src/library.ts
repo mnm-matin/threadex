@@ -5,16 +5,19 @@ import { env } from 'node:process'
 import type { DatabaseSync } from 'node:sqlite'
 import { OrcaError, runOrca } from './cli'
 import { createChat, selector, type Fields } from './open-chat'
-import { call, libraryFolder, openLibrary, transaction, type Rpc } from './runtime'
+import { call, libraryFolder, openLibrary, transaction } from './runtime'
+import { firstMessage, framedBrief, relaySchema, watchChild, type Orca } from './relay'
 import type { ChatRef } from './model'
 
+export type { Orca } from './relay'
+
 export type Prefs = Record<string, string | boolean>
-export interface Link { parent: ChatRef; child: ChatRef; created: number; phase?: 'suggested' | 'starting' }
+/** `startedBy` and `startChain` mirror Desktop's `spawnedFrom.sessionId` and `startChain`. */
+export interface Link { parent: ChatRef; child: ChatRef; created: number; phase?: 'suggested' | 'starting'
+  startedBy?: string; startChain?: { firstSessionId: string; depth: number } }
 export interface Library { links: Link[]; pinned?: ChatRef[]; prefs: Prefs }
 
-/** The Orca runtime and CLI, which tests replace. */
-export interface Orca { rpc: Rpc; cli: <T = any>(args: string[]) => Promise<T> }
-const live: Orca = { rpc: call, cli: args => runOrca(args, 45000) }
+export const live: Orca = { rpc: call, cli: args => runOrca(args, 45000) }
 
 /** Opens the library shared with the `threadex` command, creating its tables. The schema must stay as it is. */
 export function connect(path?: string) {
@@ -23,6 +26,7 @@ export function connect(path?: string) {
     CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pinned_threads (key TEXT PRIMARY KEY, record TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS child_tasks (id TEXT PRIMARY KEY, link TEXT NOT NULL, prompt TEXT NOT NULL, operation TEXT NOT NULL, phase TEXT NOT NULL);`)
+  relaySchema(db)
   return db
 }
 
@@ -43,21 +47,27 @@ async function currentParent(id: string | undefined, orca: Orca): Promise<ChatRe
     ...(p.agent === 'codex' && sid === env.ORCA_AGENT_SESSION_ID && env.CODEX_THREAD_ID ? { session: env.CODEX_THREAD_ID } : {}) }
 }
 
-export interface ChildRequest { cmd: 'new' | 'suggest'; title: string; prompt?: string; agent?: string; model?: string; parent?: string; parentRecord?: string }
+export interface ChildRequest { cmd: 'new' | 'suggest'; title: string; prompt?: string; background?: string; agent?: string; model?: string; parent?: string; parentRecord?: string }
 
 /** Records a subthread as a suggested task and returns its session ID, which is also the task ID. */
 async function stageChild(db: DatabaseSync, request: ChildRequest, orca: Orca) {
   const parent: ChatRef = request.parentRecord ? JSON.parse(request.parentRecord) : await currentParent(request.parent || env.ORCA_AGENT_SESSION_ID, orca)
-  const title = request.title.trim(), prompt = (request.prompt || '').trim()
+  const title = request.title.trim(), prompt = (request.prompt || '').trim(), background = (request.background || '').trim()
   if (!title || title.length > 160) throw new Error('Choose a subthread title between 1 and 160 characters.')
   if (request.cmd === 'suggest' && !prompt) throw new Error('Give the suggested task a brief.')
-  if (Buffer.byteLength(JSON.stringify([{ type: 'text', text: prompt }])) > 256 * 1024) throw new Error('This brief exceeds Orca’s message size limit.')
+  if (background && !prompt) throw new Error('Give the task itself with --prompt; --background only adds context to it.')
+  if (Buffer.byteLength(JSON.stringify([{ type: 'text', text: prompt + background }])) > 250 * 1024) throw new Error('This brief exceeds Orca’s message size limit.')
   if (parent.host !== 'local' || !parent.workspace) throw new Error('Choose a thread in a local Orca workspace.')
   const sid = randomUUID()
   const agent = request.agent ? AGENT_ALIASES[request.agent] || request.agent : parent.agent
   const child: ChatRef & { model?: string } = { ref: refKey(parent.host, parent.workspace, 'chat', sid), nativeId: sid, title, native: true,
     agent, workspace: parent.workspace, host: parent.host, ...(request.model ? { model: request.model } : {}) }
-  const link = { parent, child, created: Date.now() }
+  // Desktop's lineage: who started it, the top of its family and how deep it is.
+  const above = db.prepare("SELECT record FROM children WHERE json_extract(record, '$.child.nativeId')=?").get(parent.nativeId ?? '') as { record: string } | undefined
+  const chain = above ? JSON.parse(above.record).startChain : undefined
+  const link: Link & { background?: string } = { parent, child, created: Date.now(), ...(parent.nativeId ? { startedBy: parent.nativeId,
+    startChain: { firstSessionId: chain?.firstSessionId || (above ? JSON.parse(above.record).parent.nativeId : parent.nativeId), depth: (chain?.depth ?? (above ? 1 : 0)) + 1 } } : {}),
+    ...(background ? { background } : {}) }
   transaction(db, () => db.prepare("INSERT INTO child_tasks VALUES (?, ?, ?, ?, 'suggested')").run(sid, JSON.stringify(link), prompt, ''))
   return sid
 }
@@ -71,7 +81,8 @@ export async function startChild(db: DatabaseSync, sid: string, orca: Orca = liv
     if (db.prepare("SELECT 1 FROM children WHERE json_extract(record, '$.child.nativeId')=?").get(sid)) return { sessionId: sid, notice: '' }
     throw new Error('This suggested task is no longer available.')
   }
-  const child = JSON.parse(row.link).child
+  const { background, ...link } = JSON.parse(row.link)
+  const child = link.child
   const fields: Fields = { worktree: selector(child.workspace), agent: child.agent }
   if (row.phase === 'suggested' && !(await orca.rpc('agentSession.createSupport', { ...fields })).supported) {
     throw new Error(`Orca cannot start a native ${child.agent} chat in this workspace.`)
@@ -88,13 +99,16 @@ export async function startChild(db: DatabaseSync, sid: string, orca: Orca = liv
     fields.optionsMode = 'replace-model-selection'
   }
   if (row.prompt) {
-    fields.firstMessage = { clientMessageId: sid, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: row.prompt }] } }
+    // Desktop's framing of a side session's brief, after a reminder of how a subthread reports back.
+    const text = firstMessage(link.parent.nativeId ?? '', framedBrief(row.prompt, background))
+    fields.firstMessage = { clientMessageId: sid, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text }] } }
   }
   // The host records the same chat, first message and operation ID across retries.
   await createChat(sid, fields, orca.rpc, attempt.operation)
   transaction(db, () => {
-    db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, row.link)
+    db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, JSON.stringify(link))
     db.prepare('DELETE FROM child_tasks WHERE id=?').run(sid)
+    watchChild(db, sid)
   })
   let notice = ''
   try {
@@ -120,7 +134,8 @@ export async function dismissChild(db: DatabaseSync, sid: string, orca: Orca = l
   if (!row) throw new Error('This task has already been started or dismissed.')
   if (row.phase === 'starting') {
     // A refused launch replays the same refusal on retry. Keep a chat that Orca did create.
-    const child = JSON.parse(row.link).child
+    const { background: _brief, ...link } = JSON.parse(row.link)
+    const child = link.child
     let exists = true
     try {
       await orca.cli(['agent', 'show', 'orca_session_id:' + sid])
@@ -132,8 +147,9 @@ export async function dismissChild(db: DatabaseSync, sid: string, orca: Orca = l
     }
     if (exists) {
       transaction(db, () => {
-        db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, row.link)
+        db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, JSON.stringify(link))
         db.prepare('DELETE FROM child_tasks WHERE id=?').run(sid)
+        watchChild(db, sid)
       })
       return { notice: 'This subthread had already started. It stays under its parent.' }
     }
@@ -144,9 +160,10 @@ export async function dismissChild(db: DatabaseSync, sid: string, orca: Orca = l
 }
 
 export function brief(db: DatabaseSync, sid: string) {
-  const row = db.prepare('SELECT prompt FROM child_tasks WHERE id=?').get(sid) as { prompt: string } | undefined
+  const row = db.prepare('SELECT prompt, link FROM child_tasks WHERE id=?').get(sid) as { prompt: string; link: string } | undefined
   if (!row) throw new Error('This suggested task is no longer available.')
-  return { brief: row.prompt }
+  const { background } = JSON.parse(row.link)
+  return { brief: row.prompt, ...(background ? { background } : {}) }
 }
 
 /** Saves a preference. A pin also keeps the pinned row's reference, so it survives the row leaving the list. */
@@ -185,8 +202,8 @@ export async function withLibrary<T>(action: (db: DatabaseSync) => T | Promise<T
 export const library = {
   read: () => withLibrary(readState),
   set: (key: string, value: string | boolean, record?: ChatRef) => withLibrary(db => setPref(db, key, value, record && JSON.stringify(record))),
-  task: (action: 'start' | 'dismiss' | 'brief', id: string): Promise<{ notice?: string; brief?: string }> =>
-    withLibrary<{ notice?: string; brief?: string }>(db => action === 'start' ? startChild(db, id) : action === 'dismiss' ? dismissChild(db, id) : brief(db, id)),
+  task: (action: 'start' | 'dismiss' | 'brief', id: string): Promise<{ notice?: string; brief?: string; background?: string }> =>
+    withLibrary<{ notice?: string; brief?: string; background?: string }>(db => action === 'start' ? startChild(db, id) : action === 'dismiss' ? dismissChild(db, id) : brief(db, id)),
   watch(changed: () => void) {
     const path = join(libraryFolder(), 'library.sqlite3')
     watchFile(path, { persistent: false, interval: 1800 }, changed)

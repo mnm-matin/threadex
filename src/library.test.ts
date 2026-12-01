@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { OrcaError } from './cli'
-import { connect, dismissChild, newChild, readState, setPref, startChild, type ChildRequest, type Orca } from './library'
+import { brief, connect, dismissChild, newChild, readState, setPref, startChild, type ChildRequest, type Orca } from './library'
+import { firstMessage, framedBrief } from './relay'
 import type { Rpc } from './runtime'
 
 const parent = { ref: 'parent', host: 'local', workspace: 'p::repo', native: true, nativeId: 'p', title: 'Parent', agent: 'claude' }
@@ -39,7 +40,8 @@ test('suggest, review, start and replay', async t => {
   assert.equal(calls.length, 2)
   const fields = calls.at(-1)![1]
   assert.equal(fields.worktree, 'id:p::repo')
-  assert.deepEqual(fields.firstMessage.body.blocks, [{ type: 'text', text: 'Review the parser.' }])
+  assert.deepEqual(fields.firstMessage.body.blocks, [{ type: 'text', text: firstMessage('p', framedBrief('Review the parser.')) }])
+  assert.match(fields.firstMessage.body.blocks[0].text, /<\/system-reminder>\n\nTask \(from the session that started this one\):\nReview the parser\.$/)
   assert.equal(fields.envelope.sessionId, sid)
   const link = JSON.parse(one('SELECT record FROM children')!.record)
   assert.deepEqual(link.parent, parent)
@@ -149,4 +151,25 @@ test('preferences, pins and links read back as the sidebar stores them', async t
   state = readState(db)
   assert.deepEqual(state.pinned, [])
   assert.equal(state.prefs['pin:a'], false)
+})
+
+test('a brief with background is framed as Desktop frames it, and the link records who started it', async t => {
+  const { db, calls, runtime, orca, one } = setup(t)
+  const o = orca(runtime)
+  const request = (parentRecord: object, background?: string) =>
+    newChild(db, { cmd: 'suggest', parentRecord: JSON.stringify(parentRecord), title: 'Review', prompt: 'Review the parser.', background }, o)
+  const sid = (await request(parent, 'The user prefers tables.')).taskId!
+  assert.deepEqual(brief(db, sid), { brief: 'Review the parser.', background: 'The user prefers tables.' })
+  await startChild(db, sid, o)
+  const text = calls.at(-1)![1].firstMessage.body.blocks[0].text
+  assert.ok(text.endsWith('Task (from the session that started this one):\nBackground (from the session that started this one):\nThe user prefers tables.\n\nTask:\nReview the parser.'))
+  const link = JSON.parse(one('SELECT record FROM children')!.record)
+  assert.equal(link.background, undefined)
+  assert.equal(link.startedBy, 'p')
+  assert.deepEqual(link.startChain, { firstSessionId: 'p', depth: 1 })
+  assert.deepEqual({ ...one('SELECT turn, reported FROM relay_turns') }, { turn: '', reported: 0 })
+  // A subthread of that subthread is one level deeper in the same family.
+  const grandchild = (await request({ ...link.child, ref: 'child' })).taskId!
+  assert.deepEqual(JSON.parse(one(`SELECT link FROM child_tasks WHERE id='${grandchild}'`)!.link).startChain, { firstSessionId: 'p', depth: 2 })
+  await assert.rejects(newChild(db, { cmd: 'new', parentRecord: JSON.stringify(parent), title: 'x', background: 'context only' }, o), /--prompt/)
 })

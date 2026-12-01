@@ -7,7 +7,7 @@ declare module 'orca' {
     'threads.copy': { input: { key: string; field: 'title' | 'session' | 'path' }; output: { notice: string } }
     'threads.search': { input: { query: string; cursor?: string }; output: { keys: string[]; cursor?: string; restarted?: boolean } }
     'threads.rename': { input: { key: string; title: string }; output: { notice: string } }
-    'threads.task': { input: { key: string; action: 'start' | 'dismiss' | 'brief' }; output: { notice?: string; brief?: string } }
+    'threads.task': { input: { key: string; action: 'start' | 'dismiss' | 'brief' }; output: { notice?: string; brief?: string; background?: string } }
     'threads.subthreads': { input: { enable: boolean }; output: { notice: string } }
     'threads.pref': { input: { key: string; value: string | boolean }; output: { notice: string } }
     'threads.open': { input: { key: string }; output: { notice: string; sessionId?: string } }

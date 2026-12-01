@@ -42,6 +42,11 @@ These are runtime socket methods with no stability promise (called from `src/run
 - `agentSession.agents`
 - `session.tabs.list`
 - `session.tabs.activate`
+- Subthread relay (`src/relay.ts`):
+  - `agent.list` and `agent.show`, the methods behind `orca agent list` and `show`
+  - `agentSession.history` (`direction: 'tail'` and `'before'`) for a chat's `working`, `fence`, `latestTurn`, `queuedMessages` and `providerSession`. A turn's opening message is the user message journaled just before the turn's own row (`latestTurn.itemId`), because `userItemId` names a provider item Orca does not keep for Claude chats.
+  - `agentSession.item` for a reply's whole text
+  - `agentSession.send` with `delivery: 'queue-if-active'`, as Orca's automations reuse a chat (`reuseAutomationChat`): a busy chat holds the message as a queued card. The envelope's `expectedRuntimeFence` comes from the history page; operation IDs start with the time (`parseAgentSessionOperationTimestamp`).
 - `settings.get`
 - `automation.list` and `automation.runs` supply chat IDs for schedule badges under the approved `automation:read` capability. Switch to the public plugin API when it exposes the target and run chat IDs.
 
@@ -50,6 +55,10 @@ We also call these Orca CLI commands: `agent installed`, `chat rename`, `repo ad
 ## Orca's built-in Node runtime
 
 The worker and the `threadex` command rely on the Node version inside Orca's Electron (24.22 in Orca 1.4.282): `node:sqlite` with `readOnly` and `timeout`, `module.registerHooks` and TypeScript type stripping (the command loads `src/command.ts` directly, so the files it imports must use only erasable TypeScript syntax and `import type` for types). `companion/threadex-cli` starts Orca's executable with `ELECTRON_RUN_AS_NODE=1`, as Orca's own CLI does.
+
+## Copied from Claude Desktop
+
+Subthreads use Claude Desktop's side-session wording, read from its transcripts and `claude-code-sessions` records (Claude Code 2.1.309 and 2.1.330), in `src/relay.ts`: the `Task`/`Background` framing of a brief, the side-session reminder (adapted to the `threadex` command), the `<cross-session-message>` envelope, the "finished a turn" note with its 400-character report flattened with ⏎, the "Linked sessions now" reminder and the `<side-sessions-event>`. The tests hold the exact text. When Desktop changes them, compare a new side session's first message and a parent's note with these.
 
 ## Read-only data outside Orca
 

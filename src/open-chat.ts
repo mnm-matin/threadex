@@ -8,7 +8,7 @@ const adopters = (agent: string) => agent === 'opencode2' ? [agent, 'opencode'] 
 // The names Orca's agent catalog gives them (src/agent-icons.ts holds the full list).
 const LABELS: Record<string, string> = { antigravity: 'Antigravity', claude: 'Claude', codex: 'Codex', grok: 'Grok', hermes: 'Hermes',
   omp: 'OMP', opencode: 'OpenCode', opencode2: 'OpenCode 2', pi: 'Pi' }
-const label = (agent?: string) => (agent && LABELS[agent]) || agent
+export const label = (agent?: string) => (agent && LABELS[agent]) || agent
 
 // Orca lists a workspace either by `repo::path` ID or by a ready-made selector such as `identity:…`.
 export const selector = (workspace: string) => /^(id|folder|identity|path):/.test(workspace) ? workspace : 'id:' + workspace

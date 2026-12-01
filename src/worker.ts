@@ -1,5 +1,6 @@
 import { rowPref } from './navigation'
-import { library, type Library } from './library'
+import { library, live, withLibrary, type Library } from './library'
+import { sweep } from './relay'
 import { readCatalog, readOpenTabs, type Catalog } from './history'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -333,6 +334,29 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store = library
   orca.events.on('workspace.removed', changed)
   return () => { stopWatching(); clearTimeout(pending); clearInterval(tick) }
 }
+/** Relays subthread turns to their parents: a pass shortly after any agent's status changes, and every half minute. */
+export function startRelay(orca: OrcaWorkerApi, pass = () => withLibrary(db => sweep(db, live))) {
+  let running = false, again = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const run = () => {
+    if (running) { again = true; return }
+    running = true
+    void pass().catch(error => orca.log(`Subthread relay: ${(error as Error).message}`)).finally(() => {
+      running = false
+      if (again) { again = false; soon() }
+    })
+  }
+  const soon = () => { clearTimeout(timer); timer = setTimeout(run, 600) }
+  const subscription = orca.events.on('agent.status.changed', soon)
+  const tick = setInterval(run, 30000)
+  tick.unref?.()
+  soon()
+  return () => { subscription.dispose(); clearTimeout(timer); clearInterval(tick) }
+}
+
 let stop: (() => void) | undefined
-export default function activate(orca: OrcaWorkerApi) { stop = threadWorker(orca) }
+export default function activate(orca: OrcaWorkerApi) {
+  const list = threadWorker(orca), relay = startRelay(orca)
+  stop = () => { list(); relay() }
+}
 export function deactivate() { stop?.() }
