@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from './library'
 import { family, firstMessage, framedBrief, linkRows, listLinked, openedBy, peerMessage, reportQuote, sendPeer, SIDE_SESSIONS_EVENT, sweep,
-  turnNote, WAKE_LIMIT, watchChild, type Orca } from './relay'
+  promptContext, takePromptNotes, wrapUp, turnNote, WAKE_LIMIT, watchChild, type Orca } from './relay'
 
 // Claude Desktop's own text, copied from a child transcript (Claude Code 2.1.330).
 const DESKTOP_PEER = `Another Claude session sent a message:
@@ -42,7 +42,7 @@ test('only the parent\'s brief or its own messages count as the parent starting 
 
 // ─── A fake Orca: chats with turns, a send queue and the agent list ─────────────────────────────────────
 
-interface FakeTurn { id: string; opener: string; reply: string; state: string; completedAt?: number }
+interface FakeTurn { id: string; opener: string; reply: string; state: string; completedAt?: number; autonomous?: boolean; recap?: string }
 interface Chat { title: string; agent: string; turns: FakeTurn[]; working: boolean; queued: { op: string; text: string }[]; updatedAt: number }
 
 function fake(t: TestContext) {
@@ -75,8 +75,10 @@ function fake(t: TestContext) {
   const items = (id: string) => chats.get(id)!.turns.flatMap(turn => {
     const row = `row:${turn.id}`
     return [
-      { itemId: `user:${turn.id}`, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: turn.opener }] }, turnScope: { kind: 'thread' } },
-      { itemId: row, body: { kind: 'turn', turnId: turn.id, state: turn.state, completedAt: turn.completedAt }, turnScope: { kind: 'thread' } },
+      ...(turn.autonomous ? [] : [{ itemId: `user:${turn.id}`, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: turn.opener }] }, turnScope: { kind: 'thread' } }]),
+      { itemId: row, body: { kind: 'turn', turnId: turn.id, userItemId: turn.autonomous ? row : 'user:' + turn.id, state: turn.state, completedAt: turn.completedAt }, turnScope: { kind: 'thread' } },
+      ...(turn.recap ? [{ itemId: 'wrap:' + turn.id, body: { kind: 'tool-call', name: 'mcp__ccd_turn__wrap_up', state: 'completed', input: { recap: turn.recap } },
+        turnScope: { kind: 'turn', turnItemId: row } }] : []),
       ...(turn.reply ? [{ itemId: `reply:${turn.id}`, body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: turn.reply }] },
         turnScope: { kind: 'turn', turnItemId: row } }] : [])
     ]
@@ -98,7 +100,7 @@ function fake(t: TestContext) {
       const last = c.turns.at(-1)
       return { ok: true, providerSession: { id: `cli-${id}` }, page: { items: items(id), hasOlder: false, working: c.working, fence: 3,
         queuedMessages: c.queued.map(q => ({ messageId: q.op })),
-        latestTurn: last ? { itemId: `row:${last.id}`, turn: { turnId: last.id, state: last.state, completedAt: last.completedAt } } : null } }
+        latestTurn: last ? { itemId: `row:${last.id}`, turn: { turnId: last.id, userItemId: last.autonomous ? 'row:' + last.id : 'user:' + last.id, state: last.state, completedAt: last.completedAt } } : null } }
     }
     if (method === 'agentSession.item') return { item: items(id).find(i => i.itemId === params.itemId) ?? null }
     if (method === 'agentSession.send') {
@@ -247,22 +249,17 @@ test('subthreads from before the relay report nothing about their past turns', a
   assert.match(wakes('P')[0].text, /New result/)
 })
 
-test('send queues for a busy session, delivers to an idle one and keeps receipts', async t => {
+test('send queues for a busy session and delivers to an idle one', async t => {
   const { db, orca, chat, begin, end, run, now } = fake(t)
   chat('P', 'Parent'); chat('C', 'Child')
   begin('C', 'busy')
   const queued = await sendPeer(db, { from: 'P', to: 'C', message: 'Also update the README.', summary: 'README' }, orca, now)
   assert.equal(queued.delivery, 'queued')
   assert.match(String(queued.message), /^Message queued for session C \("Child"\): that session is holding it[^]*\(delivery: queued; message_id: [0-9a-f-]{36}\)$/)
-  const receipt = () => db.prepare('SELECT delivery, delivered_at, read_at, summary FROM peer_receipts').get() as any
-  assert.deepEqual({ ...receipt() }, { delivery: 'queued', delivered_at: null, read_at: null, summary: 'README' })
   end('C', 'first done')
   await run()
-  assert.equal(receipt().delivery, 'delivered')
-  assert.equal(receipt().read_at, null)
   end('C', 'README updated')
   await run()
-  assert.ok(receipt().read_at)
   const delivered = await sendPeer(db, { from: 'P', to: 'C', message: 'Thanks.' }, orca, now)
   assert.equal(delivered.delivery, 'delivered')
   assert.match(String(delivered.message), /^Message delivered to session C \("Child"\); its turn has started on it\./)
@@ -316,4 +313,76 @@ test('list shows the family with who started each, as Desktop\'s linked sessions
   assert.equal(rows[2].startedByYou, true)
   assert.equal(rows[2].lastReport, 'Child result.')
   assert.equal(rows[2].cwd, '/repo')
+})
+
+test('a question receives ready reports before the worker sweep while a sibling is busy', async t => {
+  const { db, orca, chat, begin, end, link, wakes, run } = fake(t)
+  chat('P', 'Parent'); chat('A', 'Data'); chat('B', 'Evals')
+  link('P', 'A'); link('P', 'B')
+  begin('A', firstMessage('P', 'Check the input.'))
+  begin('B', firstMessage('P', 'Check the harness.'))
+  end('A', 'Found duplicates.')
+  assert.match((await takePromptNotes(db, orca, 'P')).join(''), /Found duplicates/)
+  assert.deepEqual(await takePromptNotes(db, orca, 'P'), [])
+  assert.equal(wakes('P').length, 0)
+  end('B', 'Harness ready.')
+  await run()
+  assert.equal(wakes('P').length, 1)
+  assert.doesNotMatch(wakes('P')[0].text, /Found duplicates/)
+})
+
+test('background completion wakes the parent after a provider-only turn or a task notification', async t => {
+  const { chat, chats, begin, end, run, link, wakes } = fake(t)
+  chat('P', 'Parent'); chat('C', 'Child'); link('P', 'C')
+  begin('C', 'Check a second file.'); end('C', 'Waiting on a job.')
+  await run()
+  assert.equal(wakes('P').length, 0)
+  begin('C', '')
+  chats.get('C')!.turns.at(-1)!.autonomous = true
+  end('C', 'Import complete.')
+  await run()
+  assert.match(wakes('P')[0].text, /Import complete/)
+  end('P', 'Received.')
+  begin('C', '<task-notification>Job 2 finished.</task-notification>')
+  end('C', 'Validation complete.')
+  await run()
+  assert.equal(wakes('P').length, 2)
+  assert.match(wakes('P')[1].text, /Validation complete/)
+})
+
+test('both native wrap_up and the companion recap precede the reply and stay within their turn', async t => {
+  const { db, orca, chat, chats, begin, end, link, run, wakes } = fake(t)
+  chat('P', 'Parent'); chat('C', 'Child'); link('P', 'C')
+  begin('C', firstMessage('P', 'Review it.'))
+  await wrapUp(db, orca, 'C', 'Old draft.')
+  await wrapUp(db, orca, 'C', 'Validation passed.')
+  end('C', 'x'.repeat(500)); await run()
+  assert.match(wakes('P')[0].text, /"Validation passed\. ⏎ x{379}" \(first 400 of 521 characters\)/)
+  end('P', 'Received.')
+  begin('C', firstMessage('P', 'Follow up.'))
+  chats.get('C')!.turns.at(-1)!.recap = 'Native recap.'
+  end('C', 'Final reply.'); await run()
+  assert.match(wakes('P')[1].text, /"Native recap\. ⏎ Final reply\."/)
+  assert.doesNotMatch(wakes('P')[1].text, /Validation passed/)
+  await assert.rejects(wrapUp(db, orca, 'C', 'Too late'), /running turn/)
+})
+
+test('the prompt hook gives pending reports to the matching parent prompt once', async t => {
+  const { db, orca, chat, begin, end, link, run, wakes } = fake(t)
+  chat('P', 'Parent'); chat('A', 'Data'); chat('B', 'Evals'); link('P', 'A'); link('P', 'B')
+  begin('A', firstMessage('P', 'Check it.')); begin('B', firstMessage('P', 'Check evals.'))
+  end('A', 'Data ready.')
+  const input = { hook_event_name: 'UserPromptSubmit', prompt: 'Where are we?', session_id: 'cli-P' }
+  assert.equal(await promptContext(db, orca, 'P', input), undefined, 'opted out')
+  db.prepare("INSERT INTO preferences VALUES ('subthreads', 'true')").run()
+  assert.equal(await promptContext(db, orca, 'P', { ...input, session_id: 'cli-B' }), undefined)
+  assert.equal(await promptContext(db, orca, 'P', { ...input, prompt: '<system-reminder>\nThe session "X" you started' }), undefined)
+  assert.equal(await promptContext(db, orca, 'P', { ...input, agent_id: 'internal-subagent' }), undefined)
+  const [a, b] = await Promise.all([promptContext(db, orca, 'P', input), promptContext(db, orca, 'P', input)])
+  const outputs = [a, b].flatMap(result => result ? [result.hookSpecificOutput] : [])
+  assert.equal(outputs.length, 1)
+  assert.equal(outputs[0].hookEventName, 'UserPromptSubmit')
+  assert.match(outputs[0].additionalContext, /Data ready/)
+  await run()
+  assert.equal(wakes('P').length, 0)
 })

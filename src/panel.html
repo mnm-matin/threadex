@@ -9,6 +9,12 @@
   <body>
     <header>
       <strong>Threads</strong
+      ><button id="reveal" aria-label="Show current chat" title="Show current chat">
+        <svg viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r="5" />
+          <circle cx="9" cy="9" r="1.4" />
+          <path d="M9 1.5v2.5m0 10v2.5M1.5 9H4m10 0h2.5" />
+        </svg></button
       ><button id="filter" aria-label="Sidebar options" title="Sidebar options" aria-haspopup="menu">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14m-11 4.5h8m-5.5 4.5h3" /></svg></button
       ><button id="find" aria-label="Search threads" title="Search threads" aria-expanded="false">
@@ -29,12 +35,20 @@
     </div>
     <div id="status" role="status"></div>
     <section id="history-access" aria-label="History access" hidden>
-      <p>Full history reads local message previews to sort threads by their last message. It also enables transcript search and schedule badges.</p>
+      <p>Full history reads local message previews and history from your paired Orca servers. It adds last-message sorting, local transcript search and schedule badges.</p>
       <button id="history-full">Use full history</button>
       <button id="history-recent">Use recent sessions</button>
     </section>
     <main aria-label="Threads"></main>
     <div id="menu" role="menu" hidden></div>
+    <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" type="button">Cancel</button>
+        <button id="confirm-ok" type="button" class="danger"></button>
+      </div>
+    </dialog>
     <script type="module" src="./sidebar.ts"></script>
   </body>
 </html>

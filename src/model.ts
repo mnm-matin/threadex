@@ -1,7 +1,8 @@
+import type { LinkedCheckout } from './checkouts'
+import { placeCheckouts } from './placements'
 import type { Link, Prefs } from './library'
 export interface Project { id: string; name: string; path: string; hostId: string | null; hidden?: boolean }
-export interface Workspace { id: string; projectId?: string | null; path: string; hostId: string | null; kind: string; name?: string }
-export interface NativeTab { workspace: string; sessionId: string; agent: string; title: string; state: string; updatedAt?: number; outcome?: string }
+export interface Workspace { id: string; projectId?: string | null; path: string; hostId: string | null; kind: string; name?: string; branch?: string | null }
 export type Schedule = 'attached' | 'paused' | 'run'
 export interface LiveWorkspace {
   displayName?: string; parentWorktreeId?: string | null; worktreeId: string; repoId: string; hostId: string; path: string; isMainWorktree: boolean
@@ -9,13 +10,14 @@ export interface LiveWorkspace {
   agents: {
     paneKey: string; agentType: string; conversationName?: string; displayName?: string
     taskTitle?: string; state: string; updatedAt?: number; orcaSessionId?: string
-    structuredHostOwned?: boolean; sessionId?: string; parentPaneKey?: string | null
-    children?: ChildStatus[]; subagents?: ChildStatus[]; mainAgent?: { state?: string; outcome?: string }; interrupted?: boolean
+    structuredHostOwned?: boolean; parentPaneKey?: string | null
+    /** The provider session the pane runs. `orca worktree ps` leaves it out; the worker fills it from `agents.list`. */
+    sessionId?: string
+    /** The pane's terminal handle (`term_…`), and whether a live PTY backs it. */
+    address?: string; hasLivePty?: boolean
+    activity?: { unread?: boolean; childOf?: unknown }
+    mainAgent?: { state?: string; outcome?: string }; interrupted?: boolean
   }[]
-}
-interface ChildStatus {
-  id: string; parentChildWorkId?: string; name?: string; description?: string; agentType?: string
-  state: string; observedAt?: number; startedAt?: number
 }
 export interface ChatRef {
   ref: string; title: string; workspace: string; host: string; agent: string; native: boolean
@@ -24,26 +26,41 @@ export interface ChatRef {
 export interface History { sessionId: string; workspaceId: string | null; hostId: string; agent: string; title: string; updatedAt: number
   cwd?: string | null; cwdAliases?: string[]; startCwd?: string; nativeId?: string | null; historyId?: string; sourceKey?: string; filePath?: string; codexHome?: string | null; schedule?: Schedule
   createdAt?: number | null; adoptId?: string; archived?: boolean
+  /** Non-interactive run (Codex `exec`, Claude `-p`) that should stay hidden unless held by an Orca chat or pinned/linked. */
+  nonInteractive?: boolean
   /** The Claude session this one was spawned from in Claude Desktop, by CLI session ID. */
   parentSession?: string
   /** The transcript holds no turn yet, so Orca will not resume it. */
   empty?: boolean
   /** The Codex desktop project the thread is filed under; several can share one folder. */
-  codexProject?: string }
+  codexProject?: string; codexRoot?: string; codexCheckout?: string }
 export interface Thread {
   key: string; title: string; agent: string; state: string; time: number; outcome?: string
   taskPhase?: Link['phase']; historyKey?: string; historyKeys?: string[]; folder?: string; paneRowKey?: string; schedule?: Schedule
-  workspace: string; native: boolean; nativeId?: string; parentKey?: string; observed?: boolean; session?: string; sessions?: string[]; historyId?: string; historyIds?: string[]
+  workspace: string; native: boolean; nativeId?: string; parentKey?: string; session?: string; sessions?: string[]; historyId?: string; historyIds?: string[]
+  /** Orca's own unread flag for a live agent (`activity.unread` in `orca worktree ps`), when it reports one. */
+  orcaUnread?: boolean
+  /** An Orca orchestration worker or other child pane (`parentPaneKey` / `activity.childOf`), not a Threadex subthread. */
+  orchestrated?: boolean
+  checkout?: Checkout
+  /** Folder to register if the recorded checkout has no Orca workspace. */
+  openFolder?: string
   created?: number
-  /** Archived in the agent's own app (Claude Desktop). A Threadex archive preference overrides it. */
+  /** Archived in the agent's own app (Claude Desktop, Codex, Antigravity). A Threadex archive preference overrides it.
+   *  Not set on a chat open in Orca, which stays in view while open. */
   archived?: boolean
   /** Why Orca cannot open this conversation in Chat. */
   blocked?: string
+  /** The live terminal running this conversation (Orca terminal handle). Clicking the row focuses it. */
+  terminal?: string
   /** An Antigravity app transcript, which Orca cannot resume in Chat; opening it continues it in a new chat that reads it. */
   reference?: true
 }
 /** `scratch` groups collect conversations recorded in temporary or home folders. */
-export interface Group { key: string; name: string; host: string; target: string | null; threads: Thread[]; workspaceNames: Record<string,string>; workspaceParents: Record<string,string>; path?: string; scratch?: boolean }
+export interface Checkout { root: string; branch?: string }
+export interface Group { hostName?: string
+  /** The host did not answer the last refresh; its rows are the last loaded ones. */
+  offline?: boolean; checkout?: Checkout; checkoutWorkspaces?: Record<string, Checkout>; key: string; name: string; host: string; target: string | null; threads: Thread[]; workspaceNames: Record<string,string>; workspaceParents: Record<string,string>; path?: string; scratch?: boolean }
 export interface Snapshot { groups: Group[]; notices: string[]; prefs?: Prefs }
 const key = (...parts: string[]) => JSON.stringify(parts)
 const onHost = (id: string | null) => id || 'local'
@@ -82,9 +99,64 @@ export function reference(t: Thread, host: string): ChatRef {
     ...(t.nativeId ? { nativeId: t.nativeId } : {}), ...(t.session ? { session: t.session } : {}) }
 }
 
-export function groupThreads(projects: Project[], workspaces: Workspace[], live: LiveWorkspace[], history: History[], links: Link[] = [], pinned: ChatRef[] = [], openTabs: NativeTab[] = [], firstSeen: ReadonlyMap<string, number> = new Map(),
-  /** Orca's adoption table (orca-assets.ts); without it every agent is offered and Orca decides on click. */
-  chatAdopters?: Record<string, string[]>): Group[] {
+/**
+ * Codex compresses a thread's rollout (`.jsonl` → `.jsonl.zst`) and rotates it into new segments (`…_<segment>.jsonl`),
+ * and Orca lists each file as its own history, so one Codex thread arrives as several saved rows. They become one row:
+ * the chat that holds the thread when exactly one does, else the newest saved row, which opens the newest transcript.
+ * The other rows' history keys stay among its identities, so pins, read marks, archives and titles saved against an
+ * older rollout still apply to it.
+ */
+function mergeCodexRollouts(groups: Map<string, Group>, recorded: Map<Thread, History>, spawned: Map<Thread, string>, open: ReadonlySet<Thread>, suppressed: ReadonlySet<Thread>) {
+  const saved = (t: Thread) => !t.native && !t.nativeId && t.state === 'saved' && !!t.historyKey && t.historyKey === t.key
+  const threads = new Map<string, { row: Thread; group: Group }[]>()
+  for (const group of groups.values()) for (const row of group.threads) {
+    if (row.agent !== 'codex' || row.taskPhase || suppressed.has(row)) continue
+    for (const sid of new Set(row.sessions || (row.session ? [row.session] : []))) {
+      const id = key(group.host, sid)
+      threads.set(id, [...threads.get(id) || [], { row, group }])
+    }
+  }
+  const moved = new Map<string, Thread>()
+  for (const entries of threads.values()) {
+    const rows = [...new Map(entries.map(e => [e.row, e])).values()].filter(e => !moved.has(e.row.key))
+    const copies = rows.filter(e => saved(e.row)), holders = rows.filter(e => !saved(e.row))
+    if (copies.length + holders.length < 2 || holders.length > 1) continue
+    const newest = (a: Thread, b: Thread) => b.time - a.time || (b.historyId || '').localeCompare(a.historyId || '') || b.key.localeCompare(a.key)
+    const keep = holders[0]?.row || copies.map(e => e.row).sort(newest)[0]
+    for (const { row, group } of copies) {
+      if (row === keep) continue
+      const keys = [...new Set([keep.historyKey, ...keep.historyKeys || [], row.historyKey, ...row.historyKeys || []].filter((k): k is string => !!k))]
+      if (!keep.historyKey) keep.historyKey = keys[0]
+      if (keys.length > 1) keep.historyKeys = keys
+      const ids = [...keep.historyIds || (keep.historyId ? [keep.historyId] : []), ...row.historyIds || (row.historyId ? [row.historyId] : [])]
+      if (ids.length > 1) keep.historyIds = [...new Set(ids)]
+      if (!keep.historyId && row.historyId) keep.historyId = row.historyId
+      if (!keep.session && row.session) keep.session = row.session
+      if (row.created) keep.created = Math.min(keep.created ?? Infinity, row.created)
+      if (!saved(keep)) keep.time = Math.max(keep.time, row.time)
+      addSchedule(keep, row.schedule)
+      if (row.archived && !open.has(keep)) keep.archived = true
+      if (!keep.folder && row.folder) keep.folder = row.folder
+      group.threads.splice(group.threads.indexOf(row), 1)
+      // A folder group that only held an older rollout goes with it.
+      if (!group.threads.length && JSON.parse(group.key)[1] === 'history-folder') groups.delete(group.key)
+      if (!recorded.has(keep) && recorded.has(row)) recorded.set(keep, recorded.get(row)!)
+      recorded.delete(row)
+      spawned.delete(row)
+      moved.set(row.key, keep)
+    }
+  }
+  if (moved.size) for (const group of groups.values()) for (const t of group.threads)
+    if (t.parentKey && moved.has(t.parentKey)) t.parentKey = moved.get(t.parentKey)!.key
+}
+
+const ACTIVE_DELEGATE_STATES = new Set(['working', 'running', 'blocked', 'waiting'])
+
+export function groupThreads(projects: Project[], workspaces: Workspace[], live: LiveWorkspace[], history: History[], links: Link[] = [], pinned: ChatRef[] = [],
+  /** Orca's adoption table; without it every agent is offered and Orca decides on click. */
+  chatAdopters?: Record<string, string[]>, checkouts: ReadonlyMap<string, LinkedCheckout> = new Map(),
+  /** Local Orca orchestration workers (worker Orca session ID → coordinator Orca session ID) from `orchestration.db`. */
+  workers: ReadonlyMap<string, string | null> = new Map()): Group[] {
   const groups = new Map<string, Group>()
   const byWorkspace = new Map<string, Group>()
   const roots = new Map<string, string>()
@@ -104,16 +176,26 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     byWorkspace.set(key(host, w.id), group)
     byId.set(key(host, w.id), w)
     group.workspaceNames[w.id] = w.name || w.path.split('/').pop() || w.id
-    if (host === 'local' && pathOf(w.path) === roots.get(id) && !group.target) group.target = w.id
+    if (pathOf(w.path) === roots.get(id) && !group.target) group.target = w.id
   }
   const rows = new Map<string, Thread>()
   const providerRows = new Map<string, Thread>()
+  // A terminal runs its conversation wherever it was started from, so its row claims the saved conversation by provider
+  // session alone, in any workspace of its host.
+  const terminalRows = new Map<string, Thread>()
   const nativeRows = new Map<string, Thread>()
   // Orca session IDs are unique per host, so one chat keeps one row across workspace aliases.
   const nativeIds = new Map<string, Thread>()
   const historyAliases = new Map<string, Thread>()
   const historyTimes = new Map<Thread, number>()
   const spawned = new Map<Thread, string>()
+  const recorded = new Map<Thread, History>()
+  // Rows for a live pane. Another app's archive flag does not hide a chat open in Orca.
+  const open = new Set<Thread>()
+  // Non-interactive runs and finished orchestration workers stay hidden unless a pin or link references them.
+  const suppressed = new Set<Thread>()
+  const folderGroups = new Set<string>()
+  const isWorkerSession = (host: string, nativeId?: string | null) => host === 'local' && !!nativeId && workers.has(nativeId)
   const appendUnique = (list: string[] | undefined, first: string | undefined, next: string) => {
     const items = list ? [...list] : first ? [first] : []
     if (!items.includes(next)) items.push(next)
@@ -136,50 +218,33 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     for (const agent of w.agents) {
       const id = paneRows.get(agent.paneKey)!
       if (!agent.paneKey || rows.has(id)) continue
+      const native = isNative(agent)
+      const nativeId = agent.orcaSessionId && native ? agent.orcaSessionId : undefined
+      const orchestrated = !!(agent.parentPaneKey || agent.activity?.childOf || isWorkerSession(host, nativeId))
       const row: Thread = {
         key: id, title: agent.conversationName || agent.displayName || agent.taskTitle || agent.agentType,
         agent: agent.agentType, state: agent.state, time: agent.updatedAt || 0, workspace: wid, ...(w.path ? { folder: w.path } : {}),
         ...outcomeOf(agent.state, agent.mainAgent?.outcome, agent.interrupted),
-        native: isNative(agent),
-        ...(agent.orcaSessionId && isNative(agent) ? { nativeId: agent.orcaSessionId, paneRowKey: key(host,wid,agent.paneKey) } : {}),
-        ...(agent.parentPaneKey ? { parentKey: paneRows.get(agent.parentPaneKey) || key(host, wid, agent.parentPaneKey) } : {})
+        native,
+        ...(nativeId ? { nativeId, paneRowKey: key(host, wid, agent.paneKey) } : {}),
+        ...(!native && agent.hasLivePty && agent.address ? { terminal: agent.address } : {}),
+        ...(agent.parentPaneKey ? { parentKey: paneRows.get(agent.parentPaneKey) || key(host, wid, agent.parentPaneKey) } : {}),
+        ...(typeof agent.activity?.unread === 'boolean' ? { orcaUnread: agent.activity.unread } : {}),
+        ...(orchestrated ? { orchestrated: true } : {})
       }
       group.threads.push(row)
       rows.set(id, row)
-      if (row.nativeId) {
-        nativeRows.set(key(host, wid, row.nativeId), row)
-        if (!nativeIds.has(key(host, row.nativeId))) nativeIds.set(key(host, row.nativeId), row)
-      }
-      for (const child of agent.children ?? agent.subagents ?? []) {
-        const childKey = key(host, wid, agent.paneKey, 'child', child.id)
-        if (!child.id || rows.has(childKey)) continue
-        const status: Thread = { key: childKey, parentKey: child.parentChildWorkId ?
-          key(host, wid, agent.paneKey, 'child', child.parentChildWorkId) : id,
-          title: child.name || child.description || child.agentType || 'Subagent',
-          agent: child.agentType || row.agent, workspace: wid, time: child.observedAt || child.startedAt || 0,
-          state: child.state, native: false, observed: true }
-        group.threads.push(status)
-        rows.set(childKey, status)
+      open.add(row)
+      if (nativeId) {
+        nativeRows.set(key(host, wid, nativeId), row)
+        if (!nativeIds.has(key(host, nativeId))) nativeIds.set(key(host, nativeId), row)
       }
       for (const sid of [agent.sessionId, agent.orcaSessionId]) {
         if (sid) providerRows.set(key(host, wid, row.agent, sid), row)
       }
+      if (!native && agent.sessionId && !terminalRows.has(key(host, row.agent, agent.sessionId))) terminalRows.set(key(host, row.agent, agent.sessionId), row)
+      if (orchestrated && !ACTIVE_DELEGATE_STATES.has(agent.state)) suppressed.add(row)
     }
-  }
-  // The activity feed has no row for an empty chat until its first turn.
-  for (const tab of openTabs) {
-    const host = 'local', wid = tab.workspace
-    const identity = key(host, wid, tab.sessionId)
-    const group = byWorkspace.get(key(host, wid))
-    if (!group || nativeRows.has(identity) || nativeIds.has(key(host, tab.sessionId))) continue
-    const folder = byId.get(key(host, wid))?.path
-    const row: Thread = {key: key(host, wid, 'chat', tab.sessionId), ...(folder ? { folder } : {}),
-      native: true, nativeId: tab.sessionId, workspace: wid, agent: tab.agent,
-      title: tab.title, state: tab.state, time: tab.updatedAt || 0, ...outcomeOf(tab.state, tab.outcome)}
-    group.threads.push(row)
-    rows.set(row.key, row)
-    nativeRows.set(identity, row)
-    nativeIds.set(key(host, tab.sessionId), row)
   }
   // Prefer the most specific registered path. Several workspaces can share a checkout.
   const locations = [
@@ -217,7 +282,10 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     if (!group) {
       const fallback = folderGroup(host, paths[0] || '')
       group = groups.get(fallback.key)
-      if (!group) groups.set(fallback.key, group = fallback)
+      if (!group) {
+        groups.set(fallback.key, group = fallback)
+        folderGroups.add(fallback.key)
+      }
     }
     const providerKey = key(host, wid, h.agent, h.sessionId)
     const id = h.sourceKey ? key(host, 'history', h.sourceKey) : providerKey
@@ -225,7 +293,7 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     // A chat Threadex just opened appears in the tab list before the history scan links it.
     const nativeRow = [nativeId, h.adoptId].map(n => n ? nativeRows.get(key(host, wid, n)) || nativeIds.get(key(host, n)) : undefined)
       .find(row => row)
-    const liveRow = nativeRow || providerRows.get(providerKey)
+    const liveRow = nativeRow || providerRows.get(providerKey) || terminalRows.get(key(host, h.agent, h.sessionId))
     if (nativeRow && !holds(nativeRow.folder)) {
       for (const g of groups.values()) {
         const at = g.threads.indexOf(nativeRow)
@@ -239,6 +307,8 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
       if (!hasHistory) {
         liveRow.session = h.sessionId
         liveRow.historyKey = id
+        // A terminal's own title is its tab's; the conversation's saved title stays the same once the terminal closes.
+        if (!liveRow.native && h.title.trim()) liveRow.title = h.title.trim()
         if (h.historyId) liveRow.historyId = h.historyId
         historyTimes.set(liveRow, h.updatedAt)
       } else {
@@ -261,43 +331,38 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
           historyTimes.set(liveRow, h.updatedAt)
         }
       }
+      if (h.updatedAt >= (recorded.get(liveRow)?.updatedAt ?? -Infinity)) recorded.set(liveRow, h)
       addSchedule(liveRow, h.schedule)
-      if (h.archived) liveRow.archived = true
+      if (h.archived && !open.has(liveRow)) liveRow.archived = true
       if (h.createdAt) liveRow.created = Math.min(liveRow.created ?? Infinity, h.createdAt)
-      // Opening a chat must not move it up the list. Its transcript's last message decides the time,
-      // unless the chat is working now.
-      const busy = ['working', 'blocked', 'waiting'].includes(liveRow.state)
-      liveRow.time = busy ? Math.max(liveRow.time, h.updatedAt) : Math.max(historyTimes.get(liveRow) ?? 0, h.updatedAt)
+      // Always use transcript history time once linked so working -> done -> rescan never bounces row order.
+      liveRow.time = Math.max(historyTimes.get(liveRow) ?? 0, h.updatedAt)
       continue
     }
     if (rows.has(id)) continue
-    const folder = h.cwd || byId.get(key(host,wid))?.path
+    const folder = h.startCwd || h.cwd || byId.get(key(host, wid))?.path
     // As Sessions & History decides (ai-vault-session-resume-in-chat.ts); a chat Orca already holds reopens instead.
     const blocked = host === 'local' && (chatAdopters && !Object.hasOwn(chatAdopters, h.agent) ? `Orca can’t open ${h.agent} history in Chat.`
       : nativeId ? ''
       : h.empty ? 'This conversation has no messages yet, so Orca can’t resume it in Chat.'
       : !wid && (group.scratch || !folder) ? 'This conversation was recorded outside a project folder, so Orca can’t resume it in Chat.' : '')
+    const orchestratedHistory = isWorkerSession(host, nativeId)
     const row: Thread = { key: id, title: h.title.trim() || h.agent, agent: h.agent, state: 'saved',
       time: h.updatedAt, workspace: wid, ...(folder ? { folder } : {}), session: h.sessionId, native: false,
       ...(nativeId ? { nativeId } : {}), ...(h.createdAt ? { created: h.createdAt } : {}),
-      ...(h.historyId ? { historyId: h.historyId } : {}), ...(h.sourceKey ? {historyKey:id} : {}),
-      ...(h.schedule ? {schedule: h.schedule} : {}), ...(h.archived ? { archived: true } : {}), ...(blocked ? { blocked } : {}),
+      ...(h.historyId ? { historyId: h.historyId } : {}), ...(h.sourceKey ? { historyKey: id } : {}),
+      ...(h.schedule ? { schedule: h.schedule } : {}), ...(h.archived ? { archived: true } : {}), ...(blocked ? { blocked } : {}),
+      ...(orchestratedHistory ? { orchestrated: true } : {}),
       ...(!nativeId && host === 'local' && h.agent === 'antigravity' && antigravityReference(h.filePath) ? { reference: true as const } : {}) }
     group.threads.push(row)
     rows.set(id, row)
+    recorded.set(row, h)
     if (h.parentSession) spawned.set(row, h.parentSession)
     historyTimes.set(row, h.updatedAt)
     if (nativeId) nativeIds.set(key(host, nativeId), row)
+    if (h.nonInteractive && !nativeId || orchestratedHistory) suppressed.add(row)
   }
-  // Claude Desktop nests a spawned session under its parent, when both sit in the same project.
-  for (const group of groups.values()) {
-    const bySession = new Map<string, Thread>()
-    for (const t of group.threads) for (const sid of t.sessions || (t.session ? [t.session] : [])) if (t.agent === 'claude') bySession.set(sid, t)
-    for (const t of group.threads) {
-      const parent = spawned.has(t) ? bySession.get(spawned.get(t)!) : undefined
-      if (parent && parent !== t && !t.parentKey) t.parentKey = parent.key
-    }
-  }
+  mergeCodexRollouts(groups, recorded, spawned, open, suppressed)
   const identities = new Map<string, Thread>()
   for (const group of groups.values()) for (const t of group.threads) {
     identities.set(t.key, t)
@@ -310,9 +375,11 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
   }
   for (const [id, t] of historyAliases) if (!identities.has(id)) identities.set(id, t)
   function linkedRow(ref: ChatRef, group: Group, time: number): Thread {
+    const providerKey = ref.session ? key(ref.host, ref.workspace, ref.agent, ref.session) : undefined
     const existing = identities.get(ref.ref) || (ref.nativeId ? nativeIds.get(key(ref.host, ref.nativeId)) : undefined) ||
-      (ref.session ? identities.get(key(ref.host, ref.workspace, ref.agent, ref.session)) : undefined)
+      (providerKey ? identities.get(providerKey) : undefined)
     if (existing) {
+      suppressed.delete(existing)
       if (ref.session && !existing.session) existing.session = ref.session
       if (ref.nativeId && !existing.nativeId) existing.nativeId = ref.nativeId
       return existing
@@ -339,10 +406,44 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
       if (link.phase) child.taskPhase = link.phase
     }
   }
+  if (suppressed.size) {
+    for (const group of groups.values()) {
+      group.threads = group.threads.filter(t => {
+        if (!suppressed.has(t)) return true
+        recorded.delete(t)
+        spawned.delete(t)
+        return false
+      })
+    }
+    for (const k of folderGroups) if (!groups.get(k)?.threads.length) groups.delete(k)
+  }
+  placeCheckouts(groups, workspaces, checkouts, recorded, folderGroup)
+  // Active or open orchestration workers stay nested under their coordinator even after Orca drops parentPaneKey.
+  if (workers.size) for (const group of groups.values()) {
+    if (group.host !== 'local') continue
+    const byNative = new Map<string, Thread>()
+    for (const t of group.threads) if (t.nativeId && !byNative.has(t.nativeId)) byNative.set(t.nativeId, t)
+    for (const t of group.threads) {
+      if (!t.orchestrated || t.parentKey || !t.nativeId) continue
+      const creator = workers.get(t.nativeId)
+      const parent = creator ? byNative.get(creator) : undefined
+      if (parent && parent !== t) t.parentKey = parent.key
+    }
+  }
+  // Claude Desktop nests a spawned session under its parent, when both sit in the same project.
   for (const group of groups.values()) {
-    for (const row of group.threads) if (!row.time && row.nativeId) row.time = firstSeen.get(row.nativeId) ?? 0
+    const bySession = new Map<string, Thread>()
+    for (const t of group.threads) for (const sid of t.sessions || (t.session ? [t.session] : [])) if (t.agent === 'claude') bySession.set(sid, t)
+    for (const t of group.threads) {
+      const parent = spawned.has(t) ? bySession.get(spawned.get(t)!) : undefined
+      if (parent && parent !== t && !t.parentKey) t.parentKey = parent.key
+    }
+  }
+  for (const group of groups.values()) {
     group.threads.sort((a, b) => b.time - a.time || a.key.localeCompare(b.key))
   }
+  // Orchestration workers come and go with their turns, so they don't move their project.
+  const newest = (g: Group) => g.threads.find(t => !t.orchestrated)?.time || 0
   return [...groups.values()].filter(g => !hidden.has(g.key) || g.threads.length).sort((a, b) =>
-    Number(!!a.scratch) - Number(!!b.scratch) || (b.threads[0]?.time || 0) - (a.threads[0]?.time || 0) || a.name.localeCompare(b.name))
+    Number(!!a.scratch) - Number(!!b.scratch) || newest(b) - newest(a) || a.name.localeCompare(b.name))
 }

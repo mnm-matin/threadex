@@ -1,14 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, sep } from 'node:path'
-import { call, openLibrary, transaction, type Rpc } from './runtime'
+import { createHash } from 'node:crypto'
+import { basename, dirname } from 'node:path'
+import { AGENT_LABELS } from './agent-marks'
+import { antigravityReference } from './model'
+import { call, canonical, openLibrary, operationFor, transaction, type Rpc } from './runtime'
 
-// Chat agents to try for a history row; Orca's createSupport decides whether each can take it over. OpenCode 2
-// rows can also be taken over by an OpenCode chat (CLI_CONVERSATION_ADOPTING_AGENTS in Orca's source).
+// Chat agents to try for a history row; Orca's createSupport decides whether each can take it over.
 const adopters = (agent: string) => agent === 'opencode2' ? [agent, 'opencode'] : [agent]
-// The names Orca's agent catalog gives them (src/agent-icons.ts holds the full list).
-const LABELS: Record<string, string> = { antigravity: 'Antigravity', claude: 'Claude', codex: 'Codex', grok: 'Grok', hermes: 'Hermes',
-  omp: 'OMP', opencode: 'OpenCode', opencode2: 'OpenCode 2', pi: 'Pi' }
-export const label = (agent?: string) => (agent && LABELS[agent]) || agent
+export const label = (agent?: string) => (agent && AGENT_LABELS[agent]) || agent
 
 // Orca lists a workspace either by `repo::path` ID or by a ready-made selector such as `identity:…`.
 export const selector = (workspace: string) => /^(id|folder|identity|path):/.test(workspace) ? workspace : 'id:' + workspace
@@ -67,14 +65,27 @@ function requireOk(result: any, agent?: string) {
   return result
 }
 
-async function activate(session: string, workspace: string, rpc: Rpc) {
-  const result = await rpc('session.tabs.activate', { worktree: selector(workspace), tabId: 'agent-session:' + session, navigation: 'host', intent: 'user' })
-  if (!(result.tabs || []).some((t: any) => t.type === 'agent-session' && t.sessionId === session && t.id === result.activeTabId)) {
-    throw new Error('Orca could not select the requested chat tab.')
+/** Selects the chat's tab and resolves with the title Orca shows on it. */
+async function activate(session: string, workspace: string, rpc: Rpc): Promise<string | undefined> {
+  const worktree = selector(workspace)
+  let result = await rpc('session.tabs.activate', { worktree, tabId: 'agent-session:' + session, navigation: 'host', intent: 'user' })
+  const tabOf = (r: any, selected: boolean) => (r?.tabs || []).find((t: any) => t.type === 'agent-session' && t.sessionId === session && (!selected || t.id === r.activeTabId))
+  // Orca can answer with the layout from before the switch, notably for a chat whose tab it has only just reopened; the
+  // window selects the tab a moment later.
+  for (let wait = 0; !tabOf(result, true) && tabOf(result, false) && wait < 8; wait++) {
+    await new Promise(resolve => setTimeout(resolve, 250))
+    result = await rpc('session.tabs.list', { worktree }, { timeout: 5000 })
   }
+  const tab = tabOf(result, true)
+  if (!tab) throw new Error('Orca could not select the requested chat tab.')
+  return typeof tab.title === 'string' ? tab.title : undefined
 }
 
-export interface OpenedChat { sessionId: string; workspace: string }
+export interface OpenedChat {
+  sessionId: string; workspace: string
+  /** This call adopted a saved transcript and Orca left the chat under its generic "<Agent> Chat" name. */
+  unnamed?: true
+}
 
 /** Selects a native chat's tab, or resolves with undefined when Orca has no record of it and `allowMissing`. */
 async function reveal(session: string, rpc: Rpc, allowMissing = false): Promise<OpenedChat | undefined> {
@@ -93,22 +104,12 @@ export function operationId(fingerprint: string) {
     return transaction(db, () => {
       db.exec('CREATE TABLE IF NOT EXISTS chat_open_operations (fingerprint TEXT PRIMARY KEY, operation TEXT NOT NULL, created INTEGER NOT NULL)')
       db.prepare('DELETE FROM chat_open_operations WHERE created < ?').run(now - 86400000)
-      db.prepare('INSERT OR IGNORE INTO chat_open_operations VALUES (?, ?, ?)').run(fingerprint, `${now}-${randomUUID().replace(/-/g, '')}`, now)
+      db.prepare('INSERT OR IGNORE INTO chat_open_operations VALUES (?, ?, ?)').run(fingerprint, operationFor(undefined, now), now)
       return (db.prepare('SELECT operation FROM chat_open_operations WHERE fingerprint = ?').get(fingerprint) as { operation: string }).operation
     })
   } finally {
     db.close()
   }
-}
-
-/** JSON with keys sorted at every level, as Python's `json.dumps(sort_keys=True)` wrote it in earlier versions. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).sort().filter(k => (value as any)[k] !== undefined)
-      .map(k => JSON.stringify(k) + ':' + canonical((value as any)[k])).join(',') + '}'
-  }
-  return JSON.stringify(value)
 }
 
 export type Fields = Record<string, unknown> & { agent: string; worktree: string }
@@ -137,20 +138,6 @@ async function supportedFields(agent: string, worktree: string, resume: object, 
   throw new Error(`Orca cannot find this ${agent} conversation from this project folder.`)
 }
 
-/** Antigravity's IDE and ACP history can contain reference-only entries under brain/ (isAntigravityReferenceSession). */
-function antigravityReference(filePath: string) {
-  const parts = filePath.split(sep)
-  const brain = parts.lastIndexOf('brain')
-  return (brain >= 1 && parts[brain - 1] === 'antigravity-acp') ||
-    (brain >= 2 && parts[brain - 2] === '.gemini' && ['antigravity', 'antigravity-ide'].includes(parts[brain - 1]))
-}
-
-function canonicalUuid(value: string) {
-  const hex = value.toLowerCase().replace(/^urn:uuid:/, '').replace(/[{}-]/g, '')
-  if (!/^[0-9a-f]{32}$/.test(hex)) throw new Error('badly formed hexadecimal UUID string')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
-
 export interface NativeChatTarget {
   agent: string; workspace: string; nativeId?: string; newSessionId?: string; session?: string; historyId?: string
   filePath?: string; codexHome?: string | null
@@ -162,7 +149,8 @@ export interface NativeChatTarget {
 export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, newOperation = operationId): Promise<OpenedChat> {
   const create = (session: string, fields: Fields) => createChat(session, fields, rpc, undefined, newOperation)
   if (item.newSessionId !== undefined) {
-    const session = canonicalUuid(item.newSessionId)
+    const session = item.newSessionId.toLowerCase()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(session)) throw new Error('badly formed hexadecimal UUID string')
     const shown = await reveal(session, rpc, true)
     if (shown) return shown
     const { workspace } = item
@@ -206,8 +194,10 @@ export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, ne
     if (!owner) throw error
     return (await reveal(owner, rpc))!
   }
-  await activate(session, workspace, rpc)
-  return { sessionId: session, workspace: plain(workspace) }
+  // Orca names an adopted chat after its Session History title, but that lookup gives up after 2 seconds and can come
+  // back empty; the chat then keeps Orca's default label (defaultAgentChatLabel).
+  const title = await activate(session, workspace, rpc)
+  return { sessionId: session, workspace: plain(workspace), ...(title === `${label(fields.agent)} Chat` ? { unnamed: true as const } : {}) }
 }
 
 /**
@@ -217,3 +207,49 @@ export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, ne
  */
 export const antigravityReferencePrompt = (filePath: string) =>
   `Review the chat transcript at ${JSON.stringify(filePath)}. Confirm your understanding of the previous conversation and continue from where it left off. This starts a new conversation using the original transcript as a reference.`
+
+/** States where closing the native chat tab stops or interrupts ongoing work or a prompt. */
+export const ACTIVE_CHAT_STATES = new Set(['working', 'running', 'blocked', 'waiting'])
+
+/** Closes a native chat tab (`agentSession.close`). */
+export async function closeChat(sessionId: string, rpc: Rpc = call) {
+  await rpc('agentSession.close', { sessionId })
+}
+
+/**
+ * Closes a native chat's tab and clears its Orca notification (`agentSession.acknowledgeAttention`) when archiving.
+ * When `writeMark` is passed (confirmed stop of a running chat), runs `close` -> `writeMark` -> `acknowledgeAttention`.
+ * Failures in close/history/acknowledgeAttention are treated as bookkeeping: logged and never allowed to block archiving.
+ */
+export async function dismissArchivedChat(
+  sessionId: string,
+  rpc: Rpc = call,
+  log: (msg: string) => void = () => {},
+  options?: {
+    tail?: { liveCursor?: { epoch?: unknown; sequence?: unknown }; window?: { newest?: { epoch?: unknown; sequence?: unknown } | null } }
+    writeMark?: () => Promise<void> | void
+  }
+) {
+  let cursor = options?.tail?.liveCursor || options?.tail?.window?.newest
+  if (!cursor) {
+    try {
+      const reply = await rpc('agentSession.history', { sessionId, direction: 'tail', limit: 1 })
+      cursor = reply?.liveCursor || reply?.window?.newest
+    } catch (error) {
+      log(`Archive history cursor for ${sessionId}: ${(error as Error).message}`)
+    }
+  }
+  try {
+    await closeChat(sessionId, rpc)
+  } catch (error) {
+    log(`Archive close for ${sessionId}: ${(error as Error).message}`)
+  }
+  if (options?.writeMark) await options.writeMark()
+  if (cursor && typeof cursor.epoch === 'number' && typeof cursor.sequence === 'number') {
+    try {
+      await rpc('agentSession.acknowledgeAttention', { sessionId, observedCursor: { epoch: cursor.epoch, sequence: cursor.sequence } })
+    } catch (error) {
+      log(`Archive attention ack for ${sessionId}: ${(error as Error).message}`)
+    }
+  }
+}

@@ -1,56 +1,106 @@
+/* Tokens follow the Codex desktop sidebar (codex-ui-spec.md): one ink colour at 100/80/50%, 30px rows on a 31px pitch,
+   10px corners, labels at 40px from the edge, and 16px between sections. Ink is Orca's foreground, so the panel
+   still follows the host theme. */
 :root {
   color-scheme: light dark;
-  --fg: var(--orca-foreground, CanvasText);
-  --muted: var(--orca-muted-foreground, GrayText);
-  /* Rows hover with Orca's --sidebar-accent (set by surface.ts). The opened chat is marked like Orca's current
-     workspace row (--worktree-sidebar-active): the foreground at 8% opacity, 10% in dark themes. */
-  --hover: var(--sidebar-accent, color-mix(in srgb, var(--fg) 6%, transparent));
-  --current: color-mix(in srgb, var(--fg) 8%, transparent);
-  --border: var(--orca-border, ButtonBorder);
+  --tx-ink: var(--orca-foreground, CanvasText);
+  --tx-text: color-mix(in oklab, var(--tx-ink) 80%, transparent);
+  --tx-text-strong: var(--tx-ink);
+  --tx-tertiary: color-mix(in oklab, var(--tx-ink) 50%, transparent);
+  --tx-hover: color-mix(in oklab, var(--tx-ink) 4.5%, transparent);
+  --tx-current: color-mix(in oklab, var(--tx-ink) 8%, transparent);
+  --tx-current-hover: color-mix(in oklab, var(--tx-ink) 9.5%, transparent);
+  --tx-button-hover: color-mix(in oklab, var(--tx-ink) 9%, transparent);
+  --tx-border: color-mix(in oklab, var(--tx-ink) 8%, transparent);
+  /* Codex --blue-400 in both themes; Orca's --orca-primary is white or grey in its own dark theme. */
+  --tx-unread: #0285ff;
+  --tx-ring: #0169cc;
+  --tx-danger: #dc2626;
+  --tx-row-h: 30px;
+  --tx-row-gap: 1px;
+  --tx-radius: 10px;
+  --tx-pad-x: 8px;
+  --tx-icon: 16px;
+  --tx-icon-gap: 8px;
+  --tx-label-inset: 32px;
+  /* Columns from the row's left edge: 8px, then 32px (the folder's label), then 20px per deeper level. */
+  --tx-first-step: 24px;
+  --tx-step: 20px;
+  --tx-project-gap: 10px;
+  --tx-section-gap: 16px;
+  --tx-status-box: 20px;
+  --tx-header-h: 44px;
+  /* Agent marks at rest; brighter on the row in hand. */
+  --tx-mark: 0.45;
+  --surface: var(--orca-sidebar, color-mix(in srgb, var(--orca-foreground, CanvasText) 2.5%, var(--orca-background, Canvas)));
+  --border: var(--orca-border, var(--tx-border));
 }
 :root.dark {
-  --current: color-mix(in srgb, var(--fg) 10%, transparent);
+  --surface: var(--orca-sidebar, color-mix(in srgb, var(--orca-foreground, CanvasText) 5.5%, var(--orca-background, Canvas)));
+  --tx-hover: color-mix(in oklab, var(--tx-ink) 6%, transparent);
+  --tx-current: color-mix(in oklab, var(--tx-ink) 11%, transparent);
+  --tx-current-hover: color-mix(in oklab, var(--tx-ink) 13%, transparent);
+  --tx-button-hover: color-mix(in oklab, var(--tx-ink) 12%, transparent);
+  --tx-border: color-mix(in oklab, var(--tx-ink) 8.4%, transparent);
+  --tx-ring: #0285ff;
+  --tx-danger: #fa423e;
+  /* Thin grey marks on a dark surface lose legibility sooner; Codex's own row icons sit near row-text ink. */
+  --tx-mark: 0.6;
 }
 * {
   box-sizing: border-box;
 }
 html {
   background: var(--surface, var(--orca-background, Canvas));
+  /* Keyboard focus never lands under the sticky header or the bottom fade. */
+  scroll-padding: calc(var(--tx-header-h) + 4px) 0 28px;
   /* Orca's .scrollbar-sleek (shared/styles/scrollbar-sleek.css). */
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--muted) 34%, transparent) transparent;
+  scrollbar-color: color-mix(in oklab, var(--tx-ink) 22%, transparent) transparent;
 }
 body {
   margin: 0;
-  padding: 4px 6px 8px;
-  font: 13px/1.35 var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
-  color: var(--fg);
+  padding: 0 8px 12px;
+  font: 430 14px/18px var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  color: var(--tx-text);
   background: var(--surface, var(--orca-background, Canvas));
+  -webkit-font-smoothing: antialiased;
+}
+/* Codex fades the last visible rows when the list goes on below. */
+body::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--surface, var(--orca-background, Canvas)));
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+body.more-below::after {
+  opacity: 1;
 }
 button,
-input,
-textarea {
+input {
   font: inherit;
   color: inherit;
 }
 button {
   border: 0;
   background: transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-button:hover:not(:disabled),
-button:focus-visible,
-.menu-item:focus {
-  background: var(--hover);
-}
 :focus-visible {
-  outline: 1px solid var(--orca-ring, Highlight);
-  outline-offset: -1px;
+  outline: 2px solid var(--tx-ring);
+  outline-offset: -2px;
 }
 body.busy,
 body.busy button {
@@ -59,206 +109,467 @@ body.busy button {
 [hidden] {
   display: none !important;
 }
-#history-access {
-  margin: 4px 2px 8px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-#history-access p { margin: 0 0 6px; }
-#history-access button { padding: 3px 5px; text-decoration: underline; }
-header,
-.line,
-#searchbox,
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-header {
-  height: 29px;
-  padding: 0 2px 0 5px;
-}
-header strong {
-  flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-}
-header button,
-.icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 4px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
 svg:not(.agent-mark *) {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
-  stroke-width: 1.45;
+  stroke-width: 1.4;
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
 }
+
+/* Header: title, filter and search. Its hairline shows only once the list scrolls under it. */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--tx-header-h);
+  margin: 0 -8px;
+  padding: 0 10px 0 16px;
+  background: var(--surface, var(--orca-background, Canvas));
+  border-bottom: 0.5px solid transparent;
+  transition: border-color 0.15s;
+}
+header.scrolled {
+  border-bottom-color: var(--tx-border);
+}
+header strong {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--tx-ink) 85%, transparent);
+}
+header button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--tx-tertiary);
+}
+header button:hover,
+header button[aria-expanded='true'] {
+  color: var(--tx-text);
+  background: var(--tx-hover);
+}
+header svg {
+  width: 15px;
+  height: 15px;
+}
+#searchbox {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 2px 0 6px;
+}
+#searchbox #clear {
+  width: 28px;
+  height: 28px;
+  color: var(--tx-tertiary);
+}
+#history-access {
+  margin: 4px 0 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--tx-radius);
+  font-size: 13px;
+}
+#history-access p { margin: 0 0 6px; }
+#history-access button { padding: 3px 5px; text-decoration: underline; }
+
+/* The list. */
+main > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tx-row-gap);
+  padding-top: 4px;
+}
 .line {
-  min-height: 26px;
-  padding-left: calc(3px + min(var(--depth, 0), 7) * 10px);
-  border-radius: 6px;
-}
-.thread {
   position: relative;
-  --title-inset: calc(14px + min(var(--depth, 0), 7) * 12px);
-  padding-left: var(--title-inset);
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: var(--tx-row-h);
+  border-radius: var(--tx-radius);
+  color: var(--tx-text);
 }
-.thread .disclosure {
-  position: absolute;
-  left: calc(var(--title-inset) - 16px);
-  width: 16px;
-  padding: 1px;
+/* --level is the column a row's leading icon starts in: 0 at 16px from the sidebar edge, 1 under a folder's label
+   at 40px, then 20px per level. --next is the column after it, where titles, Show more and briefs start. */
+:is(.line, .more-rows, .brief, .editor, .empty-note) {
+  --level: 0;
+  --lead: calc(var(--tx-pad-x) + min(var(--level), 1) * var(--tx-first-step) + max(min(var(--level), 8) - 1, 0) * var(--tx-step));
+  --next: calc(var(--tx-pad-x) + var(--tx-first-step) + min(var(--level), 8) * var(--tx-step));
 }
-/* Top-level rows (Pinned, ungrouped lists) start level with the section heading, as in Codex.
-   Their subthread arrow takes the agent mark's place on hover. */
-.thread.top {
-  --title-inset: 3px;
+.line.gap {
+  margin-top: var(--tx-section-gap);
 }
-.thread.top .disclosure {
-  left: 4px;
-  z-index: 1;
-  opacity: 0;
+/* Codex sets each project apart with 10px more than the row pitch, but not right under a section header or its parent. */
+.line.group:not(.section-head, .gap, :first-child) {
+  margin-top: var(--tx-project-gap);
 }
-.thread.top:is(:hover, :focus-within) .disclosure {
-  opacity: 1;
-}
-.thread.top:is(:hover, :focus-within):has(.disclosure) .agent-mark {
-  visibility: hidden;
+.line.section-head + .line.group:not(.gap),
+.line.group:not(.section-head) + .line.group.nested:not(.gap) {
+  margin-top: 0;
 }
 .line:hover,
-.line:focus-within,
-.line.menu-open {
-  background: var(--hover);
+.line.menu-open,
+.line:has(:focus-visible) {
+  background: var(--tx-hover);
 }
 .line.current {
-  background: var(--current);
+  background: var(--tx-current);
+  color: var(--tx-text-strong);
 }
-.line .icon:hover:not(:disabled),
-.line .icon:focus-visible {
-  /* Translucent, so a row button still shows on its row's own hover fill. */
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
+.line.current:hover,
+.line.current.menu-open {
+  background: var(--tx-current-hover);
 }
-.line > button.name:hover,
-.line > button.name:focus-visible {
-  background: transparent;
+.line.current > .name {
+  font-weight: 500;
+}
+/* Show current chat: the row it lands on glows in the focus-ring blue, then settles to the current-row fill. */
+.line.flash {
+  animation: tx-flash 1.4s ease-out;
+}
+@keyframes tx-flash {
+  0%, 35% { background: color-mix(in oklab, var(--tx-ring) 22%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line.flash { animation-duration: 0.9s; animation-timing-function: steps(1, end); }
+}
+header button[aria-disabled='true'] {
+  opacity: 0.45;
+}
+/* The ring sits inside the row's own corners, as in Codex. */
+.line:has(> .name:focus-visible) {
+  outline: 2px solid var(--tx-ring);
+  outline-offset: -2px;
+}
+.line > .name:focus-visible {
+  outline: none;
 }
 .name {
   display: flex;
   align-items: center;
-  gap: 7px;
-  text-align: left;
-  min-width: 0;
+  gap: var(--tx-icon-gap);
   flex: 1;
-  padding: 4px 2px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--tx-pad-x) 0 var(--lead);
+  border-radius: var(--tx-radius);
+  text-align: left;
+}
+.line > button.name:hover,
+.line > button.name:focus-visible {
+  background: transparent;
 }
 .name span {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.name svg:not(.agent-mark *) {
+.name > svg:not(.agent-mark *) {
   flex: none;
-  color: var(--muted);
+  color: inherit;
 }
-.group {
-  margin-top: 7px;
-  color: var(--muted);
-  font-weight: 550;
+.icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--tx-tertiary);
 }
-.group:first-child {
-  margin-top: 1px;
+.icon svg {
+  width: 14px;
+  height: 14px;
 }
-.icon.more,
-.group .add {
+.line .icon:hover:not(:disabled),
+.line .icon:focus-visible {
+  /* Translucent, so a row button still shows on its row's own hover fill. */
+  background: var(--tx-button-hover);
+  color: var(--tx-text);
+}
+
+/* Section headers (Pinned, the user's sections, Projects, Older): tertiary text, no icon, at the row padding, and a
+   chevron right after the label. As in Codex, a folded header's chevron points right and always shows; an open
+   header's points down and shows only on hover or keyboard focus. No count: a folded header shows a status instead. */
+.line.section-head > .name {
+  gap: 4px;
+  color: var(--tx-tertiary);
+}
+.line.section-head .chevron {
+  width: 12px;
+  height: 12px;
+  stroke-width: 1.6;
   opacity: 0;
+  transition: opacity 0.12s;
 }
-.line:hover .icon,
-.line:focus-within .icon,
-.line.menu-open .icon {
+.line.section-head > .name[aria-expanded='false'] .chevron {
+  opacity: 0.7;
+}
+.line.section-head:is(:hover, .menu-open, :has(:focus-visible)) .chevron {
   opacity: 1;
 }
-@media (hover: none) {
-  .icon.more,
-  .group .add {
-    opacity: 1;
-  }
+/* A folded header's status sits in the thread rows' trailing slot, and gives way to the header's + and ⋯ on hover. */
+.line.group > .trail {
+  position: absolute;
+  top: 5px;
+  right: var(--tx-pad-x);
+  margin-right: 0;
 }
-.meta,
-.more-rows,
-#status,
-.brief {
-  font-size: 12px;
-  color: var(--muted);
+.line.group:has(> .icon):is(:hover, .menu-open, :has(:focus-visible)) > .trail {
+  opacity: 0;
 }
-.meta {
-  white-space: nowrap;
+.line.group:not(:has(> .icon)):has(> .trail) > .name {
+  padding-right: calc(var(--tx-status-box) + 2 * var(--tx-pad-x));
 }
-.dot {
-  border-radius: 50%;
-  width: 5px;
-  height: 5px;
-  background: var(--orca-primary, var(--fg));
-  flex: none;
+/* Project headers read as ordinary rows with a folder; the folder opens when the project does. A nested folder sits
+   under its parent's label and keeps its own label on the 20px column its threads' icons use. */
+.line.group:not(.section-head) > .name {
+  color: var(--tx-text);
 }
-.indicator {
+.line.group.nested > .name {
+  gap: 4px;
+}
+.line.group .icon {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.line.group .icon:last-child {
+  margin-right: 6px;
+}
+.line.group:is(:hover, .menu-open, :has(:focus-visible)) .icon {
+  opacity: 1;
+}
+.name .location {
   display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: none;
+  min-width: 13px;
+  max-width: 34%;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  color: color-mix(in oklab, var(--tx-ink) 45%, transparent);
+}
+.name > :not(.location) + .location { margin-left: auto; }
+.name .location svg { width: 11px; height: 11px; }
+
+/* Thread rows: a 16px agent slot at the row padding, then the title at 40px. Inside a folder the gutter under the
+   folder icon stays empty, as in Codex: a 14px agent slot sits under the folder's label and the title 20px on. */
+.agent-mark {
+  flex: none;
+  display: inline-flex;
+  width: var(--tx-icon);
+  height: var(--tx-icon);
   align-items: center;
   justify-content: center;
-  width: 16px;
-  color: var(--muted);
+  /* Calm by default: monochrome and quiet, brighter on the row in hand. Display ▸ Colored agent icons restores colour. */
+  filter: grayscale(1) contrast(1.05);
+  opacity: var(--tx-mark);
+  transition: opacity 0.12s;
 }
-.indicator svg {
+.agent-mark > :is(svg, img) {
+  width: 14px;
+  height: 14px;
+}
+.thread.nested > .name {
+  gap: 6px;
+}
+.thread.nested .agent-mark {
+  width: 14px;
+}
+/* Agent marks are Orca's own SVGs: they keep their own fill and colour (currentColor is the row text). */
+.agent-mark svg {
+  color: inherit;
+}
+.line:is(:hover, .current, .menu-open) .agent-mark,
+.menu-item .agent-mark {
+  opacity: 0.85;
+}
+body.color-icons .agent-mark {
+  filter: none;
+  opacity: 1;
+}
+.thread .disclosure {
+  position: absolute;
+  left: var(--lead);
+  top: 7px;
+  z-index: 1;
+  width: var(--tx-icon);
+  height: var(--tx-icon);
+  border-radius: 4px;
+  opacity: 0;
+}
+.thread .disclosure svg {
   width: 13px;
   height: 13px;
 }
-.indicator.working svg {
-  animation: thread-working 1s linear infinite;
+/* Nested rows have an empty gutter left of the agent slot: the subthread arrow sits there and moves nothing. */
+.thread.nested .disclosure {
+  left: calc(var(--lead) - 20px);
 }
-.indicator.attention { color: var(--orca-warning, var(--fg)); }
+/* The subthread arrow shows while the row is hovered, and stays while its subthreads are folded. On a top-level row
+   there is no gutter, so it takes the agent slot. */
+.thread:is(:hover, :has(:focus-visible)) .disclosure,
+.thread .disclosure[aria-expanded='false'] {
+  opacity: 1;
+}
+.thread:not(.nested):is(:hover, :has(:focus-visible)):has(.disclosure) .agent-mark,
+.thread:not(.nested):has(.disclosure[aria-expanded='false']) .agent-mark {
+  visibility: hidden;
+}
+
+/* One trailing status, highest first: failed, waiting, working, unread, completed, scheduled. */
+.trail {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tx-status-box);
+  height: var(--tx-status-box);
+  margin-right: var(--tx-pad-x);
+  transition: opacity 0.12s;
+}
+.dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tx-unread);
+}
+.indicator {
+  display: grid;
+  place-items: center;
+  width: var(--tx-status-box);
+  height: var(--tx-status-box);
+  color: var(--tx-tertiary);
+}
+.indicator svg {
+  width: 16px;
+  height: 16px;
+}
+.indicator.working { color: color-mix(in oklab, var(--tx-ink) 70%, transparent); }
+.indicator.working svg {
+  stroke-width: 1.6;
+  animation: thread-working 2s steps(60, end) infinite;
+}
+.indicator.attention { color: var(--tx-danger); }
+.indicator.waiting { color: var(--tx-text); }
+.indicator.clock svg { width: 12px; height: 12px; }
+.indicator.todo svg { width: 13px; height: 13px; }
 @keyframes thread-working { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .indicator.working svg { animation: none; }
 }
-.placeholder {
-  padding: 8px 8px 8px 10px;
+.meta {
+  flex: none;
+  margin-right: 4px;
   font-size: 12px;
-  color: var(--muted);
+  line-height: 20px;
+  color: var(--tx-tertiary);
+  white-space: nowrap;
+  transition: opacity 0.12s;
+}
+/* Hover actions fade in over the trailing status: To-do, Pin or Unpin, then the full menu. */
+.rail {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.line:has(.rail):is(:hover, .menu-open, :has(:focus-visible)) :is(.trail, .meta) {
+  opacity: 0;
+}
+.line:is(:hover, .menu-open, :has(:focus-visible)) .rail {
+  opacity: 1;
+}
+.line:has(.rail):is(:hover, .menu-open, :has(:focus-visible)) > .name {
+  -webkit-mask-image: linear-gradient(to left, transparent 46px, #000 66px);
+  mask-image: linear-gradient(to left, transparent 46px, #000 66px);
+}
+@media (hover: none) {
+  .rail,
+  .line.group .icon {
+    opacity: 1;
+  }
+  .line:has(.rail) .trail {
+    opacity: 0;
+  }
+}
+
+/* Show more: a quiet link on the left edge of the rows above it (the label inset by default). */
+.more-rows {
+  --level: 1;
+  flex: none;
+  height: var(--tx-row-h);
+  padding: 0 var(--tx-pad-x) 0 var(--lead);
+  border-radius: var(--tx-radius);
+  text-align: left;
+  font-weight: 400;
+  color: var(--tx-tertiary);
+}
+/* A list's own Show more or Show less (Projects, a user section, the folder groups) sits at the folders' column. */
+.more-rows.list-more {
+  --level: 0;
+}
+.more-rows:hover {
+  color: var(--tx-text);
+  background: var(--tx-hover);
+}
+/* A project left with no rows because every chat is pinned: a quiet note on its threads' column (Codex). */
+.empty-note {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: var(--tx-row-h);
+  padding: 0 var(--tx-pad-x) 0 var(--lead);
+  font-size: 13px;
+  line-height: 14px;
+  color: var(--tx-tertiary);
+  cursor: default;
+  user-select: none;
+}
+.placeholder {
+  padding: 8px 8px 8px var(--tx-pad-x);
+  font-size: 13px;
+  color: var(--tx-tertiary);
 }
 .placeholder p {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   overflow-wrap: anywhere;
 }
 .placeholder svg {
   width: 13px;
   height: 13px;
-  animation: thread-working 1s linear infinite;
+  animation: thread-working 2s steps(60, end) infinite;
 }
-/* Orca's loading rows: bars in --sidebar-accent. */
+/* Loading rows: bars at the label inset, on the row pitch. */
 .skeleton {
   height: 10px;
   width: var(--width, 70%);
-  margin: 0 0 16px 21px;
-  border-radius: 3px;
-  background: var(--hover);
+  margin: 0 0 21px calc(var(--tx-label-inset) - var(--tx-pad-x));
+  border-radius: 5px;
+  background: var(--tx-hover);
 }
 .retry {
   padding: 3px 9px;
-  font-size: 12px;
+  font-size: 13px;
   border: 1px solid var(--border);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -268,73 +579,88 @@ svg:not(.agent-mark *) {
 main.stale {
   opacity: 0.6;
 }
-.more-rows {
-  text-align: left;
-  padding: 5px 8px 5px 21px;
-}
 /* A message about the last click must stay visible however far the list is scrolled. */
 #status:not(:empty) {
   position: sticky;
-  top: 0;
+  top: var(--tx-header-h);
   z-index: 5;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: 8px;
+  font-size: 13px;
   background: var(--surface, var(--orca-background, Canvas));
-  box-shadow: 0 1px 0 var(--orca-border, rgb(127 127 127 / 0.25));
-  color: var(--fg);
+  box-shadow: 0 0.5px 0 var(--tx-border);
+  color: var(--tx-text);
 }
-#searchbox,
 .editor {
-  margin: 4px 2px;
+  /* The input's text lines up with the row's icon column. */
+  margin: 4px 0 4px calc(var(--lead) - var(--tx-pad-x));
 }
-input,
-textarea {
+input {
   width: 100%;
   min-width: 0;
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 5px 7px;
-}
-textarea {
-  resize: vertical;
-  display: block;
-  margin: 4px 0;
+  border-radius: 8px;
+  padding: 5px 8px;
 }
 .actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   justify-content: flex-end;
 }
 .actions button,
 .start {
-  padding: 3px 7px;
+  flex: none;
+  padding: 2px 7px;
   font-size: 12px;
+  color: var(--tx-text);
+}
+.actions button:hover,
+.start:hover {
+  background: var(--tx-button-hover);
+}
+.line > .icon:not(.disclosure) {
+  margin-right: 6px;
 }
 .brief {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 3px 10px 7px 20px;
+  padding: 3px 10px 7px var(--next);
+  font-size: 12px;
+  color: var(--tx-tertiary);
 }
+
+/* Menus. */
 #menu {
   z-index: 10;
   position: fixed;
-  min-width: min(185px, 95vw);
+  min-width: min(200px, 95vw);
   max-width: calc(100vw - 8px);
   overflow: auto;
   max-height: calc(100vh - 8px);
   padding: 4px;
+  font-size: 13.5px;
+  color: var(--tx-text-strong);
   background: var(--orca-popover, var(--orca-background, Canvas));
-  box-shadow: 0 6px 22px #0003;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  box-shadow: 0 8px 28px #0003;
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
 }
 .menu-item {
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 27px;
-  padding: 4px 7px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 8px;
   text-align: left;
+}
+.menu-item:hover:not(:disabled),
+.menu-item:focus {
+  background: var(--tx-button-hover);
+  outline: none;
 }
 .menu-item span:first-child,
 .menu-item .agent-mark + span {
@@ -344,12 +670,12 @@ textarea {
   flex: none;
 }
 .menu-item .mark {
-  color: var(--muted);
+  color: var(--tx-tertiary);
 }
 hr {
   border: none;
-  border-top: 1px solid var(--border);
-  margin: 3px 2px;
+  border-top: 0.5px solid var(--border);
+  margin: 4px 6px;
 }
 .line.blocked > button.name {
   opacity: 0.55;
@@ -358,40 +684,89 @@ hr {
   cursor: grab;
 }
 .line.dragging {
-  opacity: 0.4;
+  cursor: grabbing;
+  background: var(--tx-hover);
+  opacity: 0.5;
 }
 .line.drop-before {
-  box-shadow: inset 0 2px 0 var(--orca-primary, Highlight);
+  box-shadow: inset 0 2px 0 var(--tx-ring);
 }
 .line.drop-after {
-  box-shadow: inset 0 -2px 0 var(--orca-primary, Highlight);
+  box-shadow: inset 0 -2px 0 var(--tx-ring);
 }
-.agent-mark {
-  flex: none;
-  display: inline-flex;
-  width: 14px;
-  height: 14px;
-  align-items: center;
-  justify-content: center;
+.line.drop-into,
+.line.drop-unnest {
+  box-shadow: inset 0 0 0 1.5px var(--tx-ring);
+  background: color-mix(in oklab, var(--tx-ring) 14%, transparent);
 }
-/* Agent marks are Orca's own SVGs: they keep their own size, fill and colour (currentColor is the row text). */
-.agent-mark svg {
-  color: inherit;
+.line.drop-invalid {
+  box-shadow: inset 0 0 0 1.5px var(--tx-danger);
+  background: color-mix(in oklab, var(--tx-danger) 10%, transparent);
 }
-/* User sections and Recents read as section headings, as in the Codex sidebar. */
-.line.section-head {
-  margin-top: 10px;
-}
-.line.section-head > button.name span {
-  color: var(--muted);
-  font-weight: 400;
+main.drop-unnest {
+  box-shadow: inset 0 0 0 1.5px var(--tx-ring);
+  border-radius: 6px;
 }
 input.section-name {
   flex: 1;
   min-width: 0;
   margin: 1px 4px;
-  padding: 2px 6px;
-  border: 1px solid var(--orca-ring, var(--border));
-  border-radius: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--tx-ring);
+  border-radius: 8px;
   background: transparent;
+}
+
+/* A computer that did not answer the last refresh: its rows are the last loaded ones. */
+.location.host.offline {
+  opacity: 0.5;
+}
+dialog#confirm {
+  max-width: calc(100vw - 24px);
+  width: 280px;
+  padding: 14px 16px;
+  border: 1px solid var(--tx-border);
+  border-radius: 10px;
+  background: var(--tx-menu-bg, var(--surface));
+  color: var(--tx-text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+dialog#confirm::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+dialog#confirm h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+dialog#confirm p {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tx-muted);
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.confirm-actions button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--tx-border);
+  background: transparent;
+  color: var(--tx-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.confirm-actions button:hover {
+  background: var(--tx-hover);
+}
+.confirm-actions button.danger {
+  border-color: var(--tx-danger);
+  background: var(--tx-danger);
+  color: #fff;
+}
+.confirm-actions button.danger:hover {
+  opacity: 0.9;
 }

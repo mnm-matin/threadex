@@ -30,6 +30,19 @@ export function openLibrary(path = join(libraryFolder(), 'library.sqlite3')) {
   return new DatabaseSync(path, { timeout: 10000 })
 }
 
+/** JSON with keys sorted at every level, for Orca payload fingerprints. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().filter(k => (value as any)[k] !== undefined)
+      .map(k => JSON.stringify(k) + ':' + canonical((value as any)[k])).join(',') + '}'
+  }
+  return JSON.stringify(value)
+}
+
+/** An operation ID Orca accepts: starts with the timestamp, which opens its replay window. */
+export const operationFor = (uuid = randomUUID(), now = Date.now()) => `${now}-${uuid.replace(/-/g, '')}`
+
 /** Runs `action` in one write transaction. */
 export function transaction<T>(db: DatabaseSync, action: () => T): T {
   db.exec('BEGIN IMMEDIATE')

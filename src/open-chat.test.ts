@@ -91,7 +91,7 @@ test('an unsupported source or a busy writer never launches a terminal', async (
   }
   await assert.rejects(openNativeChat({ agent: 'codex', session: 'old', workspace: 'w' }, busy, operation), /still writing/)
   const noAgent: Rpc = async method => method === 'agentSession.reveal' ? missing : { supported: false, reason: 'agent' }
-  await assert.rejects(openNativeChat({ agent: 'muse', session: 'old', workspace: 'w' }, noAgent, operation), /cannot open muse conversations/)
+  await assert.rejects(openNativeChat({ agent: 'muse', session: 'old', workspace: 'w' }, noAgent, operation), /cannot open Muse conversations/i)
 })
 
 test('a conversation held by a chat in another project opens that chat', async () => {
@@ -162,4 +162,33 @@ test('refusals read as Orca explains them', async () => {
   await assert.rejects(openNativeChat(row, runtime({}, { supported: false, reason: 'workspace-access' }), operation), /permission to open this workspace folder/)
   await assert.rejects(openNativeChat({ agent: 'codex', workspace: 'w', newSessionId: randomUUID() }, runtime({}, { supported: false, reason: 'chat-program' }), operation),
     /cannot run a Codex chat/)
+})
+
+test('an adopted chat Orca leaves under its default label is reported unnamed', async () => {
+  for (const [title, unnamed] of [['Codex Chat', true], ['Personal Ops Super Thread', undefined], [undefined, undefined]] as const) {
+    let created = ''
+    const runtime: Rpc = async (method, args: any) => {
+      if (method === 'agentSession.reveal') return missing
+      if (method === 'agentSession.createSupport') return { supported: true }
+      if (method === 'agentSession.create') { created = args.envelope.sessionId; return { ok: true } }
+      return { activeTabId: 'tab', tabs: [{ id: 'tab', type: 'agent-session', sessionId: created, ...(title ? { title } : {}) }] }
+    }
+    const chat = await openNativeChat({ agent: 'codex', session: 'thread', workspace: 'workspace', historyId: 'h-' + title }, runtime, operation)
+    assert.equal(chat.unnamed, unnamed, String(title))
+  }
+})
+
+test('a chat Orca selects only after answering still counts as selected', async () => {
+  let lists = 0
+  const runtime: Rpc = async (method, params: any) => {
+    if (method === 'agentSession.reveal') return { ok: true, sessionId: params.sessionId, workspaceId: 'w' }
+    const tabs = [{ id: 'agent-session:other', type: 'agent-session', sessionId: 'other' }, { id: 'agent-session:agy', type: 'agent-session', sessionId: 'agy', title: 'Gemini' }]
+    if (method === 'session.tabs.activate') return { activeTabId: 'agent-session:other', tabs }
+    assert.equal(method, 'session.tabs.list')
+    return { activeTabId: ++lists > 1 ? 'agent-session:agy' : 'agent-session:other', tabs }
+  }
+  assert.deepEqual(await openNativeChat({ agent: 'antigravity', workspace: 'w', nativeId: 'agy' }, runtime), { sessionId: 'agy', workspace: 'w' })
+  assert.equal(lists, 2)
+  // A tab Orca does not list at all is not waited for.
+  await assert.rejects(openNativeChat({ agent: 'antigravity', workspace: 'w', nativeId: 'gone' }, runtime), /could not select/)
 })

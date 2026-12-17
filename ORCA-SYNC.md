@@ -10,7 +10,7 @@ Keep this file up to date: add an entry whenever we copy something from Orca or 
 
 These are in `src/orca-assets.ts`, and its test fails if Orca moves them.
 
-- Agent icons (`AgentIcon`), agent names and the agent order (`TUI_AGENT_AUTO_PICK_ORDER`). Icons drawn by components are rebuilt by reading their compiled JSX as text (`readIcon`), never by running Orca's code. It understands the forms Orca uses today: `(0,p.jsx)` / `jsxs` calls with literal attributes, the `size` default, the `letter` prop, `useId()` (also `y.useId()` and `.replace(/:/g,'')`) and template strings. After an update, check that the test still finds every icon; an icon it can't read falls back to Orca's letter icon. Remove this once Orca gives plugins agent icons directly.
+- Agent icons (`AgentIcon`), names and catalog order. Last checked on Orca 1.4.291. The reader locates the picker by agent-ID branches, follows its catalog imports, and reads the default-color version of its drawn icons. Image URLs come independently from the bundled favicon registry and catalog assets. The installed-app test reads fresh marks without a cache. Where a later release makes a mark unreadable, Threadex can display the last locally recovered image. Remove this reader and cache once Orca exposes agent icons to plugins.
 - Which history rows a chat can take over (`CLI_CONVERSATION_ADOPTING_AGENTS`)
 
 ## Copied from Orca's source
@@ -40,7 +40,7 @@ These are runtime socket methods with no stability promise (called from `src/run
 - `agentSession.createSupport`
 - `agentSession.reveal`
 - `agentSession.agents`
-- `session.tabs.list`
+- `session.tabs.list`: open chat tabs, and which tab each workspace shows (`activeTabId` `agent-session:<id>`, `tabGroups[].activeTabId`, per-tab `isActive`; a terminal row's pane is `<parentTabId>:<leafId>`). `threads.active` combines it with the plugin API's `workspace.readContext`, whose worker-side `workspaceId` is the `workspace.list` ID (`pluginWorkspaceId`: `identity:<key>` or the raw `<projectId>::<path>`; frames get only path-free IDs). Checked on 1.4.309. Tab switches inside a workspace raise no event, so the panel asks.
 - `session.tabs.activate`
 - Subthread relay (`src/relay.ts`):
   - `agent.list` and `agent.show`, the methods behind `orca agent list` and `show`
@@ -50,7 +50,17 @@ These are runtime socket methods with no stability promise (called from `src/run
 - `settings.get`
 - `automation.list` and `automation.runs` supply chat IDs for schedule badges under the approved `automation:read` capability. Switch to the public plugin API when it exposes the target and run chat IDs.
 
-We also call these Orca CLI commands: `agent installed`, `chat rename`, `repo add`, `worktree create`, `worktree ps` and `search`.
+Paired server history uses the installed Orca CLI’s authenticated `RuntimeClient`, addressed by the saved environment ID. It calls `repo.list`, `worktree.ps` and `aiVault.listSessions` on that server, then scopes the returned records to its `runtime:<environmentId>` the way Sessions & History does. The CLI module paths and its inline environment-store bootstrap were checked on 1.4.291. Replace these imports when the plugin API provides a routed remote history call. SSH target IDs occupy their own namespace.
+
+We also call these Orca CLI commands: `host list`, `environment list`, `agent installed`, `chat rename`, `repo add`, `worktree create`, `worktree ps` and `search`.
+
+From each `worktree ps` agent, Threadex reads `activity.unread` (Orca's own read state, as `Thread.orcaUnread`), `activity.childOf` or `parentPaneKey` (an orchestration worker or other child pane, as `Thread.orchestrated`), and `children` (keeping only active subagents with `kind: 'agent'` or absent, `membership !== 'settled'`, and active state; skipping background `command` tasks and settled subagents). Checked on Orca 1.4.310, where `childOf` holds the coordinator's pane key.
+
+Threadex also reads Orca's `orchestration.db` (`dispatch_contexts(assignee_orca_session_id, creator_orca_session_id)`), opened read-only and probed with `PRAGMA table_info` first, to recognize orchestration workers after Orca releases their terminal: active or currently active-tab workers nest under their coordinator, and finished workers leave the sidebar unless pinned or linked as a subthread.
+
+A provider-started turn can have its own journal key as `userItemId` when it has no user opener. Use this or a task-notification opener to recognize a background completion. A completed `mcp__ccd_turn__wrap_up` journal tool call supplies its turn's explicit `input.recap`. The plugin also accepts an explicit recap through its companion command.
+
+Orca 1.4.287 limits its plugin hook `agent.prompt.before` to terminals. The optional provider `UserPromptSubmit` hook and `threadex inbox` both collect and claim pending reports for the current parent without posting a separate chat message. Revisit this integration if Orca adds a native-chat pre-submit context hook.
 
 ## Orca's built-in Node runtime
 
@@ -66,8 +76,11 @@ Orca reads none of these. Its Automations tab lists only Orca's own automations 
 
 - `~/.codex`:
   - the first line of each rollout file
-  - `.codex-global-state.json`
+  - `.codex-global-state.sqlite`, table `settings(scope, key, value)`, opened read-only: global `thread-project-assignments` and `local-projects`. Codex desktop stopped writing the JSON copy in Nov 2026.
+  - `.codex-global-state.json`, only when the SQLite store is absent or lacks the project keys
   - `sqlite/codex.db`
+  - `state_5.sqlite`, table `threads(id, source, archived)`, opened read-only and probed with `PRAGMA table_info` first: `archived = 1` marks a thread archived, and `source = 'exec'` marks a non-interactive `codex exec` run, which Threadex leaves out of the list as Codex Desktop does (`INTERACTIVE_SESSION_SOURCES`). Subagent sources (JSON) are skipped; Orca never lists them. Read once per `codexHome` a listed row names.
 - Claude Desktop's `claude-code-sessions/*.json`, for archived sessions and which session each was spawned from (`spawnedFrom`, ignored when `lineageDetached`)
-- `~/.gemini/antigravity*/annotations/<id>.pbtxt`, for the title Antigravity gave a conversation (Orca uses the first message). If Orca starts using it, drop `antigravityTitles`.
+- `~/.gemini/antigravity*/annotations/<id>.pbtxt` (`antigravity`, `-ide` and `-cli`), for the title Antigravity gave a conversation (Orca uses the first message) and `archived:true`, which comes on its own line or inline after the title. If Orca starts using either, drop it from `antigravityAnnotations`.
+- The first 64 KB (at most 40 lines) of each local Claude Code transcript no Orca chat holds, to find `claude -p` runs: a `derived-from` line with a `via: "subprocess"` session, or `sdk-cli` as the first `entrypoint`. The verdict is cached per file once the head holds an entrypoint or a lineage (or is full). Orca hides only its own text-task runs (`text-task-prompt-openings.ts`); if it starts hiding print-mode sessions, drop `claudeNonInteractive`.
 - `~/.gemini/antigravity/conversations/<id>.db` (`trajectory_metadata_blob`), for the folder an Antigravity conversation started in, because Orca reports none. If Orca starts reporting `cwd` for these sessions, drop `antigravityFolder` in `src/history.ts`.

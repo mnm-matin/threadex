@@ -1,43 +1,15 @@
 // Run with TypeScript and playwright-core available to Node. CHROME_PATH may select a local Chromium.
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs/promises')
-const path = require('node:path')
-const http = require('node:http')
-const ts = require('typescript')
-const { chromium } = require('playwright-core')
-const src = path.resolve(__dirname, '../src')
+const { launchBrowser, origin, servePanel } = require('./sidebar-harness.cjs')
 test('desktop sidebar menus, pins, search, children and archive in Chromium', async () => {
-  const server = http.createServer(async (req, res) => {
-    const name = path.basename(new URL(req.url, 'http://localhost').pathname) || 'panel.html'
-    try {
-      if (name.endsWith('.html') || name.endsWith('.css')) {
-        res.setHeader('Content-Type', name.endsWith('.css') ? 'text/css' : 'text/html')
-        res.end(await fs.readFile(path.join(src, name)))
-      } else {
-        const source = await fs.readFile(path.join(src, name.replace(/\.ts$/, '') + '.ts'), 'utf8')
-        res.setHeader('Content-Type', 'text/javascript')
-        res.end(
-          ts.transpileModule(source, {
-            compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-          }).outputText
-        )
-      }
-    } catch {
-      res.writeHead(404).end()
-    }
-  })
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
   let browser
   try {
-    browser = await chromium.launch({
-      executablePath:
-        process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      headless: true
-    })
+    browser = await launchBrowser()
     const page = await browser.newPage({ viewport: { width: 333, height: 640 } })
     const failures = []
     page.on('pageerror', (e) => failures.push(e.message))
+    await servePanel(page)
     await page.addInitScript(() => {
       Object.defineProperty(crypto, 'randomUUID', { value: undefined })
       const parent = {
@@ -89,7 +61,8 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
             if (name === 'threads.list')
               return { groups: [g], prefs, notices: [], next: { revision: 1, index: 1 } }
             if (name === 'threads.page') return { groups: [{ ...g, threads: [older] }], notices: [] }
-            if (name === 'threads.assets') return { labels: { codex: 'Codex', claude: 'Claude' } }
+            // Orca's open chat in the focused workspace; none until a test sets one.
+            if (name === 'threads.active') return window.activeThread ?? null
             if (name === 'threads.agents') return { agents: [{ id: 'codex', name: 'Codex', default: true }, { id: 'claude', name: 'Claude' }] }
             if (name === 'threads.new') {
               if (window.calls.filter(([called]) => called === 'threads.new').length === 1)
@@ -113,14 +86,15 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
         }
       }
     })
-    await page.goto('http://127.0.0.1:' + server.address().port + '/panel.html')
+    await page.goto(origin + '/panel.html')
     const btn = (name) => page.getByRole('button', { name, exact: true })
     const menu = (name) => page.getByRole('menuitem', { name, exact: true })
     const choose = (name) => page.getByRole('menuitemradio', { name, exact: true })
     const options = () => btn('Sidebar options').click()
     await btn('Parent chat').waitFor()
     const titleLeft = name => btn(name).locator('span').first().evaluate(e=>e.getBoundingClientRect().left)
-    assert.ok(await titleLeft('Inspect dependencies') > await titleLeft('Parent chat'))
+    // A subthread sits one 20px column past its parent, its icon under the parent's title.
+    assert.equal(await titleLeft('Inspect dependencies') - await titleLeft('Parent chat'), 20)
     assert.equal(await titleLeft('Older chat'), await titleLeft('Parent chat'))
     await btn('Collapse Parent chat').click()
     await btn('Expand Parent chat').waitFor()
@@ -129,14 +103,35 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('Expand Parent chat').click()
     await btn('Inspect dependencies').waitFor()
     await page.getByRole('img', {name:'Scheduled task attached'}).waitFor()
+    // Five rows per project, as in Codex.
+    await btn('Extra chat 3').waitFor()
+    assert.equal(await btn('Extra chat 4').count(), 0)
     assert.equal(await btn('Extra chat 8').count(), 0)
+    // The chat Orca has open is highlighted when visible, without forcing hidden rows past Show more.
+    await page.evaluate(() => { window.activeThread = { host: 'local', sessionId: 'e1' } })
+    await page.locator('.thread.current').getByRole('button', { name: 'Extra chat 2', exact: true }).waitFor()
+    assert.equal(await page.locator('.thread.current').count(), 1)
+    assert.equal(await btn('Extra chat 4').count(), 0)
+    const current = await page.locator('.thread.current').evaluate(e => getComputedStyle(e).backgroundColor)
+    assert.notEqual(current, 'rgba(0, 0, 0, 0)')
+    // Switching to a chat behind Show more leaves the list alone until Show more or Show current chat is clicked.
+    await page.evaluate(() => { window.activeThread = { host: 'local', sessionId: 'e6' } })
+    await page.waitForFunction(() => document.querySelectorAll('.thread.current').length === 0)
+    assert.equal(await btn('Extra chat 7').count(), 0)
+    await page.evaluate(() => { window.activeThread = null })
     await btn('Show more').click()
     await btn('Extra chat 8').waitFor()
     await btn('Actions for Extra chat 8').click()
     await menu('Mark as unread').click()
     await btn('Extra chat 8').waitFor()
+    // The unread dot is Codex's: 8px, #0285ff, in the row's trailing status slot.
+    const dot = page.locator('.line', { has: btn('Extra chat 8') }).locator('.trail > .dot')
+    assert.deepEqual(await dot.evaluate(e => { const s = getComputedStyle(e); return [s.width, s.height, s.backgroundColor] }),
+      ['8px', '8px', 'rgb(2, 133, 255)'])
+    assert.match(await btn('Extra chat 8').getAttribute('aria-description'), /Unread/)
     await btn('Actions for Extra chat 8').click()
     await menu('Mark as read').click()
+    await dot.waitFor({ state: 'detached' })
     assert.equal(await btn('Older chat').getAttribute('aria-description'), 'Codex. Scheduled task attached')
     await page.emulateMedia({reducedMotion:'reduce'})
     assert.equal(await page.locator('.indicator.working svg').first().evaluate(e=>getComputedStyle(e).animationName), 'none')
@@ -167,6 +162,15 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('Actions for Parent chat').click()
     await menu('Pin').click()
     await btn('Pinned').waitFor()
+    // As in Codex, a pinned chat leaves its project for Pinned, and keeps its subthreads under it.
+    assert.equal(await btn('Parent chat').count(), 1)
+    assert.equal(await page.locator('[data-row="pinned"] + .thread .title').textContent(), 'Parent chat')
+    // Folding Pinned hides its rows; its chevron points right and stays shown, and Pinned shows no status.
+    await btn('Pinned').click()
+    await btn('Parent chat').waitFor({ state: 'detached' })
+    assert.equal(await btn('Pinned').getAttribute('aria-expanded'), 'false')
+    assert.equal(await page.locator('[data-row="pinned"] .chevron').evaluate(e => getComputedStyle(e).opacity), '0.7')
+    assert.equal(await page.locator('[data-row="pinned"] .trail').count(), 0)
     await btn('Pinned').click()
     await btn('Actions for Parent chat').click()
     await menu('Mark as unread').click()
@@ -194,11 +198,15 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('Actions for Parent chat').click()
     await menu('Unarchive').click()
     await btn('Parent chat').waitFor({ state: 'hidden' })
+    await options()
+    await menu('Display').click()
+    await page.getByRole('menuitemcheckbox', { name: 'Colored agent icons' }).click()
+    await page.waitForFunction(() => document.body.classList.contains('color-icons'))
     const calls = await page.evaluate(() => window.calls)
+    assert.ok(calls.some(([n]) => n === 'threads.active'))
     assert.ok(calls.some(([n, d]) => n === 'threads.open' && d.key === 'o'))
     assert.deepEqual(failures, [])
   } finally {
     await browser?.close()
-    await new Promise((ok) => server.close(ok))
   }
 })
