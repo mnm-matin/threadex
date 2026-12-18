@@ -99,11 +99,11 @@ function activity(t: Thread): [number, HTMLElement] | undefined {
   if (t.taskPhase) return
   switch (t.state) {
     case 'working': case 'running': return [2, indicator('working', 'Working')]
-    case 'blocked': case 'attention': return [0, indicator('attention', 'Needs attention')]
-    case 'waiting': return [1, indicator('waiting', 'Waiting for input')]
-    case 'failed': case 'error': return [0, indicator('attention', 'Failed')]
+    case 'blocked': case 'attention': return [1, indicator('attention', 'Needs approval')]
+    case 'waiting': return [0, indicator('waiting', 'Needs input')]
+    case 'failed': case 'error': return [1, indicator('attention', 'Task failed')]
     case 'done': case 'completed':
-      if (t.outcome === 'failure') return [0, indicator('attention', 'Failed')]
+      if (t.outcome === 'failure') return [1, indicator('attention', 'Task failed')]
       if (t.outcome === 'interruption' || t.outcome === 'cancellation') return [0, indicator('stopped', 'Stopped')]
       // Codex shows no finished mark, so a finished thread leaves the slot free for the unread dot or clock.
   }
@@ -154,8 +154,7 @@ let busy = false,
 let loading: Promise<void> | undefined,
   again = false,
   force = false
-const pendingNewChats = new Map<string, string>()
-function newSessionId() {
+function newId() {
   // Orca can embed plugin panels in a frame without the secure-context randomUUID API.
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -790,10 +789,11 @@ function menus(row: Row, parent: string): Entry[] {
   const copies: MenuItem[] = [{ label: 'Chat title', run: () => copy('title') }]
   if (t.nativeId || t.session) copies.push({ label: 'Session ID', run: () => copy('session') })
   if (t.session && g.host === 'local') copies.push({ label: 'Transcript path', run: () => copy('path') })
+  // Codex's order: Rename, Pin, then read state.
   const entries: Entry[] = [
+    { label: 'Rename', run: () => retitle(row, parent) },
     { label: p[pin] ? 'Unpin' : 'Pin', run: () => setPref(pin, !p[pin]) },
-    { label: p[todo] ? 'Remove from To-do' : 'Add to To-do', run: () => setPref(todo, !p[todo]) },
-    { label: 'Rename', run: () => retitle(row, parent) }
+    { label: p[todo] ? 'Remove from To-do' : 'Add to To-do', run: () => setPref(todo, !p[todo]) }
   ]
   // Mark as unread only where the dot can show: not on orchestration workers, observed subagents, archived chats, or
   // chats Orca reports as read.
@@ -996,7 +996,7 @@ function saveSections(list: CustomSection[]) {
 }
 async function newSection(project?: Group) {
   await perform(async () => {
-    const section = { id: newSessionId(), name: 'New section' }
+    const section = { id: newId(), name: 'New section' }
     await saveSections([...customSections(prefs()), section])
     if (project) await put(projectSection(project), section.id)
     renamingSection = section.id
@@ -1016,7 +1016,7 @@ function sectionMenu(section: CustomSection): Entry[] {
     { label: 'Move down', disabled: index === list.length - 1, run: () => move(1) },
     null,
     // Its projects go back to the main list.
-    { label: 'Delete section', run: () => void perform(() => saveSections(list.filter(c => c.id !== section.id))) }
+    { label: 'Remove section', run: () => void perform(() => saveSections(list.filter(c => c.id !== section.id))) }
   ]
 }
 function sectionNameEditor(section: CustomSection) {
@@ -1196,7 +1196,7 @@ function reorderable(line: HTMLElement, kind: string, id: string, peers: () => s
   }
 }
 type Status = ReturnType<typeof aggregateStatus>
-const statusLabels = { attention: 'Needs attention', waiting: 'Waiting for input', working: 'Working', unread: 'Unread' } as const
+const statusLabels = { attention: 'Needs attention', waiting: 'Needs input', working: 'Working', unread: 'Unread' } as const
 /** The status a folded section or project shows in its trailing slot (Codex: input > approval > error > working >
  *  unread), drawn like a thread row's. */
 function statusTrail(status: Status) {
@@ -1288,17 +1288,12 @@ function drawSection(s: Section, into: HTMLElement, contents: Row[] = s.rows, bl
       const where = s.workspace ? { workspace: s.workspace } : {}
       const create = (agent: string) => {
         void perform(async () => {
-          let sessionId = pendingNewChats.get(s.id)
-          if (!sessionId) {
-            sessionId = newSessionId()
-            pendingNewChats.set(s.id, sessionId)
-          }
-          warning = (await request('threads.new', { key: g.key, sessionId, agent, ...where })).notice
+          const reply = await request('threads.new', { key: g.key, agent, ...where })
+          warning = reply.notice
           if (warning) return
-          pendingNewChats.delete(s.id)
           if (folded.includes(s.id)) await put('folded', JSON.stringify(folded.filter(id => id !== s.id)))
           await refresh()
-          openedHere('', g.host, sessionId)
+          openedHere('', g.host, reply.sessionId)
         })
       }
       const add = iconButton('add', 'New thread in ' + s.label, () => {
@@ -1311,7 +1306,7 @@ function drawSection(s: Section, into: HTMLElement, contents: Row[] = s.rows, bl
       add.setAttribute('aria-haspopup', 'menu')
       line.append(add)
     }
-    if (custom) menuButton(line, 'Actions for ' + s.label, () => sectionMenu(custom))
+    if (custom) menuButton(line, 'Options for ' + s.label, () => sectionMenu(custom))
     if (s.id === 'pinned') menuButton(line, 'Pinned options', () => sortOrderMenu('pinnedSort'))
     if (s.id === 'todo') menuButton(line, 'To-do options', () => sortOrderMenu('todoSort'))
     if (s.id === 'projects') {
@@ -1320,7 +1315,7 @@ function drawSection(s: Section, into: HTMLElement, contents: Row[] = s.rows, bl
     }
     if (g && s.workspace && !searching) unnestTarget(line, moved => moved.g.key === g.key && moved.t.workspace === s.workspace)
     if (g && !s.workspace) {
-      menuButton(line, 'Actions for ' + s.label, () => projectMenu(g))
+      menuButton(line, 'Options for ' + s.label, () => projectMenu(g))
       if (!searching) {
         reorderable(line, 'project', g.key, projectKeys, ids => saveOrder(projectOrder, ids))
         unnestTarget(line, moved => moved.g.key === g.key)

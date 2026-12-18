@@ -4,8 +4,8 @@ import { dirname, join, resolve } from 'node:path'
 import { env } from 'node:process'
 import type { DatabaseSync } from 'node:sqlite'
 import { OrcaError, runOrca } from './cli'
-import { ACTIVE_CHAT_STATES, createChat, dismissArchivedChat, selector, type Fields } from './open-chat'
-import { call, libraryFolder, openLibrary, operationFor, transaction } from './runtime'
+import { ACTIVE_CHAT_STATES, dismissArchivedChat, launchChat } from './open-chat'
+import { call, libraryFolder, openLibrary, transaction } from './runtime'
 import { firstMessage, framedBrief, relaySchema, watchChild, type Orca } from './relay'
 import type { ChatRef } from './model'
 
@@ -32,13 +32,31 @@ const refKey = (...parts: string[]) => JSON.stringify(parts)
 // The agy CLI is Orca's antigravity agent.
 const AGENT_ALIASES: Record<string, string> = { agy: 'antigravity', gemini: 'antigravity' }
 
-/** The Orca chat this command runs in, with its live state. */
-async function chatPlace(id: string | undefined, orca: Orca): Promise<{ ref: ChatRef & { host: string }; state?: string }> {
+/** The Orca chat this command runs in, with its live state. With `terminal`, a terminal agent is accepted too. */
+async function chatPlace(id: string | undefined, orca: Orca, terminal = false): Promise<{ ref: ChatRef & { host: string }; state?: string }> {
   if (!id) throw new Error('Run inside an Orca native chat or supply --parent SESSION_ID.')
   const sid = id.replace(/^orca_session_id:/, '')
   const { places } = await orca.cli<{ places: any[] }>(['agent', 'show', 'orca_session_id:' + sid])
   const chats = places.filter(p => p.kind === 'chat')
-  if (chats.length !== 1) throw new Error('Orca could not identify one open parent chat.')
+  const terminals = places.filter(p => p.kind === 'terminal')
+  if (terminal && !chats.length && terminals.length === 1) {
+    const p = terminals[0]
+    // The sidebar keys a terminal row by its provider session once history names it, else by its pane.
+    // Orca's CLI does not report the provider session; the agent's own environment does when it nests itself.
+    const own = p.paneKey && p.paneKey === env.ORCA_PANE_KEY
+    const session: string | undefined = p.sessionId ||
+      (own ? (p.agent === 'claude' ? env.CLAUDE_CODE_SESSION_ID : p.agent === 'codex' ? env.CODEX_THREAD_ID : undefined) : undefined)
+    return {
+      ref: { ref: session ? refKey(p.hostId, 'session', p.agent, session) : refKey(p.hostId, p.worktreeId, p.paneKey), title: p.title || p.agent,
+        workspace: p.worktreeId, host: p.hostId, agent: p.agent, native: false, terminalSession: sid, ...(session ? { session } : {}) },
+      state: typeof p.state === 'string' ? p.state : undefined
+    }
+  }
+  if (chats.length !== 1) {
+    throw new Error(terminals.length
+      ? `${sid} runs in a terminal. Threadex links only Orca native chats.`
+      : `Orca could not identify one open chat for ${sid}.`)
+  }
   const p = chats[0]
   return {
     ref: { ref: refKey(p.hostId, p.worktreeId, 'chat', sid), title: p.title || p.agent, workspace: p.worktreeId, host: p.hostId,
@@ -68,14 +86,15 @@ async function workspaceFor(folder: string, orca: Orca): Promise<string> {
   }
 }
 
-/** Records a subthread as a suggested task and returns its session ID, which is also the task ID. */
+/** Records a subthread as a suggested task and returns the task ID. Orca names the chat when it starts. */
 async function stageChild(db: DatabaseSync, request: ChildRequest, orca: Orca) {
   const parent: ChatRef = request.parentRecord ? JSON.parse(request.parentRecord) : await currentParent(request.parent || env.ORCA_AGENT_SESSION_ID, orca)
   const title = request.title.trim(), prompt = (request.prompt || '').trim(), background = (request.background || '').trim()
   if (!title || title.length > 160) throw new Error('Choose a subthread title between 1 and 160 characters.')
   if (request.cmd === 'suggest' && !prompt) throw new Error('Give the suggested task a brief.')
   if (background && !prompt) throw new Error('Give the task itself with --prompt; --background only adds context to it.')
-  if (Buffer.byteLength(JSON.stringify([{ type: 'text', text: prompt + background }])) > 250 * 1024) throw new Error('This brief exceeds Orca’s message size limit.')
+  // The brief goes to `orca agent launch` as one argument, and Linux caps a single argument at 128 KiB.
+  if (Buffer.byteLength(prompt + background) > 100 * 1024) throw new Error('This brief is too long; keep it under 100 KB.')
   if (parent.host !== 'local' || !parent.workspace) throw new Error('Choose a thread in a local Orca workspace.')
   // A subthread in another project is listed there, not nested, and still reports to its parent.
   const workspace = request.folder ? await workspaceFor(request.folder, orca) : parent.workspace
@@ -90,49 +109,43 @@ async function stageChild(db: DatabaseSync, request: ChildRequest, orca: Orca) {
 
 type TaskRow = { link: string; prompt: string; phase: string }
 
-/** Launches a suggested or half-started subthread. A retry reuses its operation ID and first message. */
+/** Launches a suggested or half-started subthread with `orca agent launch`. A launch Orca could not confirm keeps its
+ * operation ID, and Retry start replays that launch instead of starting a second chat. */
 export async function startChild(db: DatabaseSync, sid: string, orca: Orca = live): Promise<{ sessionId: string; notice: string }> {
-  const row = db.prepare('SELECT link, prompt, phase FROM child_tasks WHERE id=?').get(sid) as TaskRow | undefined
+  const row = db.prepare('SELECT link, prompt, operation FROM child_tasks WHERE id=?').get(sid) as (TaskRow & { operation: string }) | undefined
   if (!row) {
-    if (db.prepare("SELECT 1 FROM children WHERE json_extract(record, '$.child.nativeId')=?").get(sid)) return { sessionId: sid, notice: '' }
+    const started = db.prepare("SELECT json_extract(record, '$.child.nativeId') AS id FROM children WHERE json_extract(record, '$.task')=? OR json_extract(record, '$.child.nativeId')=?").get(sid, sid) as { id: string } | undefined
+    if (started) return { sessionId: started.id, notice: '' }
     throw new Error('This suggested task is no longer available.')
   }
   const { background, ...link } = JSON.parse(row.link)
   const child = link.child
-  const fields: Fields = { worktree: selector(child.workspace), agent: child.agent }
-  if (row.phase === 'suggested' && !(await orca.rpc('agentSession.createSupport', { ...fields })).supported) {
-    throw new Error(`Orca cannot start a native ${child.agent} chat in this workspace.`)
+  db.prepare("UPDATE child_tasks SET phase='starting' WHERE id=?").run(sid)
+  // Desktop's framing of a side session's brief, after a reminder of how a subthread reports back.
+  const prompt = row.prompt ? firstMessage(link.parent.nativeId ?? '', framedBrief(row.prompt, background)) : undefined
+  const chat = await launchChat(orca.cli, { agent: child.agent, workspace: child.workspace, prompt, model: child.model, retry: row.operation.startsWith('launch:') ? row.operation.slice(7) : undefined })
+  if (chat.operation) {
+    db.prepare('UPDATE child_tasks SET operation=? WHERE id=?').run('launch:' + chat.operation, sid)
+    throw new Error('Orca could not confirm that the subthread started. Retry start finishes it without starting a second chat.')
   }
-  const attempt = transaction(db, () => {
-    // Suggestions can wait for weeks. Start Orca's replay window at the first launch.
-    const operation = operationFor()
-    db.prepare("UPDATE child_tasks SET phase='starting', operation=CASE WHEN phase='suggested' THEN ? ELSE operation END WHERE id=?").run(operation, sid)
-    return db.prepare('SELECT operation FROM child_tasks WHERE id=?').get(sid) as { operation: string } | undefined
-  })
-  if (!attempt) return startChild(db, sid, orca)
-  if (child.model) {
-    fields.options = { model: child.model }
-    fields.optionsMode = 'replace-model-selection'
-  }
-  if (row.prompt) {
-    // Desktop's framing of a side session's brief, after a reminder of how a subthread reports back.
-    const text = firstMessage(link.parent.nativeId ?? '', framedBrief(row.prompt, background))
-    fields.firstMessage = { clientMessageId: sid, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text }] } }
-  }
-  // The host records the same chat, first message and operation ID across retries.
-  await createChat(sid, fields, orca.rpc, attempt.operation)
-  transaction(db, () => {
-    db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, JSON.stringify(link))
+  if (!chat.sessionId) {
     db.prepare('DELETE FROM child_tasks WHERE id=?').run(sid)
-    watchChild(db, sid)
+    throw new Error('Orca started this subthread in a terminal, because it could not open it as a chat there. It is not linked.')
+  }
+  const id = chat.sessionId
+  const started = { ...link, task: sid, child: { ...child, nativeId: id, ref: refKey(child.host, child.workspace, 'chat', id) } }
+  transaction(db, () => {
+    db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(started.child.ref, JSON.stringify(started))
+    db.prepare('DELETE FROM child_tasks WHERE id=?').run(sid)
+    watchChild(db, id)
   })
   let notice = ''
   try {
-    await orca.cli(['chat', 'rename', '--session', sid, '--name', child.title])
+    await orca.cli(['chat', 'rename', '--session', id, '--name', child.title])
   } catch (error) {
     notice = `Child started. Orca could not rename its tab. ${(error as Error).message}`
   }
-  return { sessionId: sid, notice }
+  return { sessionId: id, notice }
 }
 
 export async function newChild(db: DatabaseSync, request: ChildRequest, orca: Orca = live): Promise<{ taskId?: string; sessionId?: string; notice: string }> {
@@ -145,34 +158,13 @@ export async function newChild(db: DatabaseSync, request: ChildRequest, orca: Or
   }
 }
 
-export async function dismissChild(db: DatabaseSync, sid: string, orca: Orca = live): Promise<{ notice: string }> {
-  const row = db.prepare('SELECT link, phase FROM child_tasks WHERE id=?').get(sid) as TaskRow | undefined
+export async function dismissChild(db: DatabaseSync, sid: string): Promise<{ notice: string }> {
+  const row = db.prepare('SELECT phase FROM child_tasks WHERE id=?').get(sid) as { phase: string } | undefined
   if (!row) throw new Error('This task has already been started or dismissed.')
-  if (row.phase === 'starting') {
-    // A refused launch replays the same refusal on retry. Keep a chat that Orca did create.
-    const { background: _brief, ...link } = JSON.parse(row.link)
-    const child = link.child
-    let exists = true
-    try {
-      await orca.cli(['agent', 'show', 'orca_session_id:' + sid])
-    } catch (error) {
-      if (!(error instanceof OrcaError) || error.code !== 'agent_unknown') throw error
-      // Empty native chats can appear in the tab inventory before the agent inventory.
-      const { tabs } = await orca.rpc('session.tabs.list', { worktree: selector(child.workspace) })
-      exists = tabs.some((t: any) => t.type === 'agent-session' && t.sessionId === sid)
-    }
-    if (exists) {
-      transaction(db, () => {
-        db.prepare('INSERT OR REPLACE INTO children VALUES (?, ?)').run(child.ref, JSON.stringify(link))
-        db.prepare('DELETE FROM child_tasks WHERE id=?').run(sid)
-        watchChild(db, sid)
-      })
-      return { notice: 'This subthread had already started. It stays under its parent.' }
-    }
-  }
   const removed = transaction(db, () => db.prepare('DELETE FROM child_tasks WHERE id=? AND phase=?').run(sid, row.phase).changes)
   if (!removed) throw new Error('This task has already been started or dismissed.')
-  return { notice: '' }
+  // After a launch Orca could not confirm, the chat may exist. It stays open where Orca put it.
+  return { notice: row.phase === 'starting' ? 'If Orca did start this chat, it stays open in its workspace.' : '' }
 }
 
 /**
@@ -200,8 +192,11 @@ export function saveNestedLink(db: DatabaseSync, child: ChatRef, parent: ChatRef
   const link: Link & { nested: true } = { parent, child, created: Date.now(), nested: true }
   transaction(db, () => {
     if (child.nativeId) db.prepare("DELETE FROM children WHERE id=? OR json_extract(record, '$.child.nativeId')=?").run(child.ref, child.nativeId)
+    else if (child.terminalSession) db.prepare("DELETE FROM children WHERE id=? OR json_extract(record, '$.child.terminalSession')=?").run(child.ref, child.terminalSession)
     else db.prepare('DELETE FROM children WHERE id=?').run(child.ref)
     db.prepare('INSERT INTO children VALUES (?, ?)').run(child.ref, JSON.stringify(link))
+    // Reports still waiting for the old parent go to the new one.
+    if (child.nativeId) db.prepare("UPDATE relay_notes SET recipient=? WHERE source=? AND outbox IS NULL AND id LIKE 'turn:%'").run(parent.nativeId ?? null, child.nativeId)
     // No relay_turns row: the next relay pass starts from its current turn, so its past turns are not reported.
   })
 }
@@ -210,10 +205,12 @@ export function saveNestedLink(db: DatabaseSync, child: ChatRef, parent: ChatRef
 export function removeNestedLink(db: DatabaseSync, ref: string, nativeId?: string) {
   const removed = transaction(db, () => {
     const gone = nativeId
-      ? db.prepare("DELETE FROM children WHERE id=? OR json_extract(record, '$.child.nativeId')=?").run(ref, nativeId).changes
+      ? db.prepare("DELETE FROM children WHERE id=? OR json_extract(record, '$.child.nativeId')=? OR json_extract(record, '$.child.terminalSession')=?").run(ref, nativeId, nativeId).changes
       : db.prepare("DELETE FROM children WHERE id=? OR json_extract(record, '$.child.nativeId')=?").run(ref, ref).changes
-    if (gone && nativeId) db.prepare('DELETE FROM relay_turns WHERE session=?').run(nativeId)
-    else if (gone) db.prepare('DELETE FROM relay_turns WHERE session=?').run(ref)
+    const session = nativeId || ref
+    if (gone) db.prepare('DELETE FROM relay_turns WHERE session=?').run(session)
+    // A chat that stands alone reports to nobody, including reports its parent has not read yet.
+    if (gone) db.prepare("DELETE FROM relay_notes WHERE source=? AND outbox IS NULL AND id LIKE 'turn:%'").run(session)
     return gone
   })
   if (!removed) throw new Error('That thread is not nested under another thread.')
@@ -225,10 +222,10 @@ export function removeNestedLink(db: DatabaseSync, ref: string, nativeId?: strin
  * this replaces any earlier one. `unnestChild` lets it stand alone again.
  */
 export async function nestChild(db: DatabaseSync, sid: string, parentId?: string, orca: Orca = live) {
-  const child = await currentParent(sid, orca)
+  const child = (await chatPlace(sid, orca, true)).ref
   const parent = await currentParent(parentId || env.ORCA_AGENT_SESSION_ID, orca)
   saveNestedLink(db, child, parent)
-  return { sessionId: child.nativeId, parent: parent.nativeId, title: child.title, parentTitle: parent.title }
+  return { sessionId: child.nativeId || child.terminalSession, parent: parent.nativeId, title: child.title, parentTitle: parent.title }
 }
 
 /** Removes a chat's parent link (`threadex unnest`), so it is listed as a thread of its own and reports to nobody. */

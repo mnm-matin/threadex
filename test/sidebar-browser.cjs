@@ -67,7 +67,8 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
             if (name === 'threads.new') {
               if (window.calls.filter(([called]) => called === 'threads.new').length === 1)
                 throw new Error('Lost reply')
-              g.threads.push({...parent, key:d.sessionId, nativeId:d.sessionId, title:'New native chat'})
+              g.threads.push({...parent, key:'new-chat', nativeId:'new-chat', title:'New native chat'})
+              return { notice: '', sessionId: 'new-chat' }
             }
             if (name === 'threads.pref') {
               prefs[d.key] = d.value
@@ -137,14 +138,14 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     assert.equal(await page.locator('.indicator.working svg').first().evaluate(e=>getComputedStyle(e).animationName), 'none')
     assert.equal(await page.getByRole('img', {name:'Working'}).count(), 1)
     await page.evaluate(() => window.reportParentState('waiting'))
-    await page.getByRole('img', {name:'Waiting for input'}).waitFor()
+    await page.getByRole('img', {name:'Needs input'}).waitFor()
     await page.evaluate(() => window.reportParentState('done'))
-    await page.getByRole('img', {name:'Waiting for input'}).waitFor({state:'detached'})
+    await page.getByRole('img', {name:'Needs input'}).waitFor({state:'detached'})
     assert.equal(await page.getByRole('img', {name:'Working'}).count(), 0)
     await page.evaluate(() => window.reportParentState('done', 'failure'))
-    await page.getByRole('img', {name:'Failed'}).waitFor()
+    await page.getByRole('img', {name:'Task failed'}).waitFor()
     await page.evaluate(() => window.reportParentState('done', 'success'))
-    await page.getByRole('img', {name:'Failed'}).waitFor({state:'detached'})
+    await page.getByRole('img', {name:'Task failed'}).waitFor({state:'detached'})
     await btn('Stop retrying Retry review').click()
     await btn('Retry review').waitFor({state:'detached'})
     assert.equal(await page.getByRole('searchbox').count(), 0)
@@ -154,10 +155,9 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await btn('New thread in Notebook').click()
     await menu('Claude').click()
     await btn('New native chat').waitFor()
+    // Orca names the new chat; the panel sends no ID of its own.
     const starts = await page.evaluate(() => window.calls.filter(([name]) => name === 'threads.new').map(([,input])=>input.sessionId))
-    assert.equal(starts.length,2)
-    assert.match(starts[0], /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
-    assert.equal(starts[0], starts[1])
+    assert.deepEqual(starts, [undefined, undefined])
     assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === 'threads.new').map(([,input])=>input.agent)), ['codex', 'claude'])
     await btn('Actions for Parent chat').click()
     await menu('Pin').click()
@@ -177,7 +177,7 @@ test('desktop sidebar menus, pins, search, children and archive in Chromium', as
     await options()
     await menu('Organize sidebar').click()
     await choose('Recents').click()
-    await btn('Search threads').click()
+    await btn('Search').click()
     await page.getByRole('searchbox').fill('inside transcript')
     await btn('Older chat').waitFor()
     await btn('Older chat').click()

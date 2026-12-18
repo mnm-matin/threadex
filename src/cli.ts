@@ -6,9 +6,11 @@ import { env, execPath, platform } from 'node:process'
 /** An Orca CLI refusal, with Orca's error code. */
 export class OrcaError extends Error {
   code?: string
-  constructor(message: string, code?: string) {
+  data?: Record<string, any>
+  constructor(message: string, code?: string, data?: Record<string, any>) {
     super(message)
     this.code = code
+    this.data = data
   }
 }
 
@@ -31,7 +33,7 @@ export async function runOrca<T>(args: string[], timeout = 20000): Promise<T> {
       if (response.ok) return resolve(response.result)
       const operation = response.error?.data?.operationId
       reject(new OrcaError((response.error?.message || 'Orca declined this action.') + (operation ? ' Orca launch operation: ' + operation : ''),
-        response.error?.code))
+        response.error?.code, response.error?.data))
     })
   })
 }

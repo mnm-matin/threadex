@@ -50,3 +50,12 @@ export async function setupSubthreads(enable: boolean, links = subthreadLinks(),
   if (enable) writeFileSync(join(data, 'runtime'), execPath + '\n')
   return links.filter(({ path, target }) => !updateLink(path, target, enable, pluginStore)).map(l => l.path)
 }
+
+/** Removes the links that point at this copy of the plugin, and nothing else. */
+export function removeOwnLinks(links = subthreadLinks()) {
+  for (const { path, target } of links) {
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(path) === target) unlinkSync(path)
+    } catch { /* Leave a link that cannot be read or removed. */ }
+  }
+}

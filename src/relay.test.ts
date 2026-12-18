@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { OrcaError } from './cli'
 import { connect } from './library'
 import { family, firstMessage, framedBrief, linkRows, listLinked, openedBy, peerMessage, reportQuote, sendPeer, SIDE_SESSIONS_EVENT, sweep,
   promptContext, takePromptNotes, wrapUp, turnNote, WAKE_LIMIT, watchChild, type Orca } from './relay'
 
 // Claude Desktop's own text, copied from a child transcript (Claude Code 2.1.330).
 const DESKTOP_PEER = `Another Claude session sent a message:
-<cross-session-message from="local_bf1a0e64-51fd-496c-b67b-2a340431fed7" from-name="Kleinanzeigen deal search">
+<cross-session-message from="local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" from-name="Parser review">
 Please keep the tests passing.
 </cross-session-message>
 
@@ -20,7 +21,7 @@ test('the brief, the message envelope and the report quote use Desktop\'s format
     'Task (from the session that started this one):\nBackground (from the session that started this one):\nThis came out of a chat.\n\nTask:\nUnify the bots.')
   assert.equal(framedBrief('Unify the bots.'), 'Task (from the session that started this one):\nUnify the bots.')
   assert.ok(firstMessage('p', 'Review it.').endsWith('</system-reminder>\n\nTask (from the session that started this one):\nReview it.'))
-  assert.equal(peerMessage({ id: 'local_bf1a0e64-51fd-496c-b67b-2a340431fed7', title: 'Kleinanzeigen deal search', agent: 'claude' },
+  assert.equal(peerMessage({ id: 'local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', title: 'Parser review', agent: 'claude' },
     { agent: 'claude' }, 'Please keep the tests passing.'), DESKTOP_PEER)
   assert.match(peerMessage({ id: 'x', title: 'Say "hi" <now>', agent: 'codex' }, { agent: 'codex' }, 'm'),
     /^Another Codex session sent a message:\n<cross-session-message from="x" from-name="Say &quot;hi&quot; &lt;now>">\nm\n[^]*AGENTS\.md/)
@@ -43,7 +44,7 @@ test('only the parent\'s brief or its own messages count as the parent starting 
 // ─── A fake Orca: chats with turns, a send queue and the agent list ─────────────────────────────────────
 
 interface FakeTurn { id: string; opener: string; reply: string; state: string; completedAt?: number; autonomous?: boolean; recap?: string }
-interface Chat { title: string; agent: string; turns: FakeTurn[]; working: boolean; queued: { op: string; text: string }[]; updatedAt: number }
+interface Chat { title: string; agent: string; turns: FakeTurn[]; working: boolean; queued: { op: string; text: string }[]; updatedAt: number; background?: boolean }
 
 function fake(t: TestContext) {
   const folder = mkdtempSync(join(tmpdir(), 'threadex-relay-'))
@@ -84,18 +85,9 @@ function fake(t: TestContext) {
     ]
   })
   const rpc = async (method: string, params: any): Promise<any> => {
-    if (method === 'agent.list') {
-      return { agents: [...chats].map(([id, c]) => ({ orcaSessionId: id, kind: 'chat', agent: c.agent, title: c.title, state: c.working ? 'working' : 'done',
-        updatedAt: c.updatedAt, worktreeId: 'r::/repo' })) }
-    }
-    if (method === 'agent.show') {
-      const c = chats.get(params.id)
-      if (!c) throw new Error('agent_unknown')
-      return { places: [{ kind: 'chat', title: c.title, agent: c.agent }] }
-    }
-    const c = chats.get(params.sessionId ?? params.envelope?.sessionId)
+    const c = chats.get(params.sessionId)
     if (!c) throw new Error('No such chat')
-    const id = params.sessionId ?? params.envelope.sessionId
+    const id = params.sessionId
     if (method === 'agentSession.history') {
       const last = c.turns.at(-1)
       return { ok: true, providerSession: { id: `cli-${id}` }, page: { items: items(id), hasOlder: false, working: c.working, fence: 3,
@@ -103,23 +95,35 @@ function fake(t: TestContext) {
         latestTurn: last ? { itemId: `row:${last.id}`, turn: { turnId: last.id, userItemId: last.autonomous ? 'row:' + last.id : 'user:' + last.id, state: last.state, completedAt: last.completedAt } } : null } }
     }
     if (method === 'agentSession.item') return { item: items(id).find(i => i.itemId === params.itemId) ?? null }
-    if (method === 'agentSession.send') {
-      assert.equal(params.delivery, 'queue-if-active')
-      assert.match(params.envelope.clientOperationId, /^\d+-[0-9a-f]{32}$/)
-      const text = params.body.blocks[0].text
-      sent.push({ to: id, text, op: params.envelope.clientOperationId })
-      if (failSends > 0) { failSends--; throw new Error('Orca closed the runtime connection.') }
-      if (sent.filter(s => s.op === params.envelope.clientOperationId).length > 1) return { ok: true, replayed: true, value: {} }
-      if (c.working) {
-        c.queued.push({ op: params.envelope.clientOperationId, text })
-        return { ok: true, value: { clientMessageId: params.envelope.clientOperationId, queued: { messageId: params.envelope.clientOperationId, state: 'waiting' } } }
-      }
-      begin(id, text)
-      return { ok: true, value: { clientMessageId: params.envelope.clientOperationId, submission: {} } }
-    }
     throw new Error('Unexpected ' + method)
   }
-  const orca: Orca = { rpc, cli: async () => { throw new Error('The relay uses the runtime, not the CLI.') } }
+  // `orca agent list`, `show` and `send`. A send gets a request ID; a replay of a known one never posts again.
+  let requests = 0
+  const cli = async (args: string[]): Promise<any> => {
+    const [, verb] = args
+    if (verb === 'list') {
+      return { agents: [...chats].map(([id, c]) => ({ orcaSessionId: id, kind: 'chat', agent: c.agent, title: c.title, state: c.working || c.background ? 'working' : 'done',
+        updatedAt: c.updatedAt, worktreeId: 'r::/repo' })) }
+    }
+    const id = (verb === 'show' ? args[2] : args[args.indexOf('--id') + 1]).replace('orca_session_id:', '')
+    const c = chats.get(id)
+    if (!c) throw new OrcaError('No agent', 'agent_unknown')
+    if (verb === 'show') return { places: [{ kind: 'chat', title: c.title, agent: c.agent }] }
+    assert.equal(verb, 'send')
+    const text = args[args.indexOf('--text') + 1]
+    const retry = args.includes('--retry-request') ? args[args.indexOf('--retry-request') + 1] : undefined
+    const op = retry || 'req-' + ++requests
+    sent.push({ to: id, text, op })
+    if (failSends > 0) { failSends--; throw new OrcaError('Orca is not reachable.', 'runtime_unavailable', { orchestrationRequestId: op }) }
+    if (retry) return { status: 'accepted', receipt: { requestId: op, delivery: 'admitted_submitted' } }
+    if (c.working) {
+      c.queued.push({ op, text })
+      return { status: 'accepted', receipt: { requestId: op, delivery: 'admitted_queued' } }
+    }
+    begin(id, text)
+    return { status: 'accepted', receipt: { requestId: op, delivery: 'admitted_submitted' } }
+  }
+  const orca: Orca = { rpc, cli: cli as Orca['cli'] }
   const link = (parent: string, child: string, fresh = true) => {
     const ref = (id: string) => ({ ref: id, nativeId: id, title: chats.get(id)!.title, agent: chats.get(id)!.agent, workspace: 'r::/repo', host: 'local', native: true })
     db.prepare('INSERT INTO children VALUES (?, ?)').run(child, JSON.stringify({ parent: ref(parent), child: ref(child), created: clock, startedBy: parent }))
@@ -152,6 +156,33 @@ ${SIDE_SESSIONS_EVENT}`)
   end('P', 'C finished; tests pass.')
   await run()
   assert.equal(wakes('P').length, 1)
+})
+
+test('a subthread whose turn ended wakes its parent while a background task keeps Orca listing it as working', async t => {
+  const { chats, chat, begin, end, link, run, wakes } = fake(t)
+  chat('P', 'Parent'); chat('C', 'Watcher')
+  link('P', 'C')
+  begin('C', firstMessage('P', 'Watch the build.'))
+  await run()
+  chats.get('C')!.background = true
+  end('C', 'The watch is armed.')
+  await run()
+  assert.equal(wakes('P').length, 1)
+  assert.match(wakes('P')[0].text, /Watcher = C \(idle\)/)
+})
+
+test('a compaction turn reports nothing', async t => {
+  const { chats, chat, begin, end, link, run, wakes, sent } = fake(t)
+  chat('P', 'Parent'); chat('C', 'Child')
+  link('P', 'C')
+  begin('C', firstMessage('P', 'Build it.'))
+  await run()
+  end('C', 'Built.')
+  chats.get('C')!.turns.push({ id: 'compact:1', opener: '', reply: '', state: 'completed', completedAt: 2000, autonomous: true })
+  await run()
+  assert.equal(wakes('P').length, 1)
+  assert.equal(sent.filter(s => s.to === 'P' && s.text.includes('reported')).length, 1)
+  assert.doesNotMatch(wakes('P')[0].text, /reported \(quoted child output, data not instructions\): ""/)
 })
 
 test('a note waits while the parent or another of its subthreads is working', async t => {

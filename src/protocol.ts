@@ -24,7 +24,7 @@ declare module 'orca' {
     'threads.pref': { input: { key: string; value: string | boolean; stop?: boolean }; output: { notice: string } }
     'threads.active': { input: { workspaceId?: string } | undefined; output: ActiveThread }
     'threads.open': { input: { key: string }; output: { notice: string; sessionId?: string } }
-    'threads.new': { input: { key: string; sessionId: string; workspace?: string; agent?: string }; output: { notice: string } }
+    'threads.new': { input: { key: string; workspace?: string; agent?: string }; output: { notice: string; sessionId?: string } }
     'threads.agents': { input: { key: string; workspace?: string }; output: { agents: { id: string; name: string; default?: boolean; surface: 'chat' | 'terminal' }[] } }
   }
   interface PluginPanelEvents {

@@ -68,6 +68,7 @@ test('every thread click requests a chat action and + asks for a native chat', a
     calls.push(args)
     if (args[0] === 'worktree') return { worktrees: [live] } as T
     if (args[1] === 'installed') return { agents: [{ id: 'aider', name: 'Aider' }, { id: 'claude', name: 'Claude' }, { id: 'codex', name: 'Codex', default: true }] } as T
+    if (args[1] === 'launch') return { outcome: { kind: 'structured', sessionId: 'fresh-chat' } } as T
     return {} as T
   }
   const results = { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false },
@@ -76,8 +77,8 @@ test('every thread click requests a chat action and + asks for a native chat', a
   const worker = await mountWorker({ default: orca => threadWorker(orca, cli,
     { read: async () => ({ prefs: { fullHistory: true }, links: [] }), set: async () => ({}),
       task: async () => ({}), watch: () => () => {} }, async () => ({ sessions: history, chatAgents: ['claude', 'codex'] }), async target => {
-      nativeCalls.push([target.newSessionId || target.nativeId, target.session, target.workspace])
-      return { sessionId: target.newSessionId || target.nativeId || 'adopted', workspace: target.workspace }
+      nativeCalls.push([target.nativeId, target.session, target.workspace])
+      return { sessionId: target.nativeId || 'adopted', workspace: target.workspace }
     }) }, { host })
   const page = await worker.request('threads.list')
   assert.deepEqual(JSON.parse(JSON.stringify(page)), page)
@@ -89,14 +90,15 @@ test('every thread click requests a chat action and + asks for a native chat', a
   // The + picker follows Orca's menu: chats (default first), then installed agents that start in a terminal.
   assert.deepEqual((await worker.request('threads.agents', { key: g.key })).agents.map(a => `${a.id}:${a.surface}`),
     ['codex:chat', 'claude:chat', 'aider:terminal'])
-  await worker.request('threads.new', { key: g.key, sessionId: 'fresh-chat' })
+  assert.deepEqual(await worker.request('threads.new', { key: g.key }), { notice: '', sessionId: 'fresh-chat' })
+  assert.deepEqual(calls.find(c => c[1] === 'launch'), ['agent', 'launch', '--agent', 'codex', '--worktree', 'id:p::/repo', '--surface', 'chat', '--focus'])
   assert.deepEqual(host.callsOf('workspace.open').map(c => (c as { workspaceId: string }).workspaceId), ['p::/repo', 'p::/repo', 'p::/repo'])
   // Each open selects the chat again after showing its workspace.
   assert.deepEqual(nativeCalls, [['one', undefined, 'p::/repo'], ['one', undefined, 'p::/repo'], [undefined, 'previous', 'p::/repo'],
-    ['adopted', undefined, 'p::/repo'], ['fresh-chat', undefined, 'p::/repo'], ['fresh-chat', undefined, 'p::/repo']])
+    ['adopted', undefined, 'p::/repo']])
   assert.deepEqual(host.callsOf('agent.resume'), [])
   assert.deepEqual(host.callsOf('terminal.focus'), [])
-  assert.deepEqual(calls[calls.length - 1], ['agent', 'installed', '--worktree', 'id:p::/repo'])
+  assert.deepEqual(calls[calls.length - 2], ['agent', 'installed', '--worktree', 'id:p::/repo'])
   await worker.deactivate()
 })
 
@@ -134,7 +136,7 @@ test('full history preserves distinct source rows, nested project paths, externa
 })
 
 test('a history click in an unregistered folder adds it as an Orca folder project and opens the chat there', async () => {
-  const item = { ...history[0], workspaceId: null, cwd: '/other', agent: 'grok', sourceKey: 'source', historyId: 'local:grok:id:/other' }
+  const item = { ...history[0], workspaceId: null, cwd: '/other', agent: 'grok', sourceKey: 'source', historyId: 'local:grok:id:/other', filePath: '/Users/x/.grok/sessions/id/summary.json' }
   const added = { id: 'r::/other', hostId: 'local', projectId: 'r', name: 'other', path: '/other', kind: 'folder', branch: '' }
   let registered = false
   const host = mockHost({ results: { 'project.list': { projects, truncated: false },
@@ -281,13 +283,18 @@ test('history Orca will not resume in Chat is marked on its row: empty transcrip
     at('empty', { empty: true }), at('held', { empty: true, nativeId: 'chat' }),
     at('ide', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-ide/brain/1/overview.txt' }),
     at('acp', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-acp/brain/2/overview.txt' }),
-    at('cli', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-cli/brain/3/overview.txt' })])
+    at('cli', { agent: 'antigravity', filePath: '/Users/x/.gemini/antigravity-cli/brain/3/overview.txt' }),
+    at('grok-old', { agent: 'grok', filePath: '/Users/x/.grok/sessions/s1/summary.json' }),
+    at('grok-new', { agent: 'grok', filePath: '/Users/x/.grok/conversations/s2.jsonl' })])
   const blocked = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.blocked
   assert.match(blocked('empty')!, /no messages/)
   assert.equal(blocked('held'), undefined)
   assert.equal(blocked('ide'), undefined)
   assert.equal(blocked('acp'), undefined)
   assert.equal(blocked('cli'), undefined)
+  // Orca adopts Grok only from its legacy sessions store.
+  assert.equal(blocked('grok-old'), undefined)
+  assert.match(blocked('grok-new')!, /grok/)
   const reference = (key: string) => g.threads.find(t => t.key === JSON.stringify(['local', 'history', key]))?.reference
   assert.deepEqual([reference('ide'), reference('acp'), reference('cli'), reference('empty')], [true, true, undefined, undefined])
 })
@@ -313,10 +320,16 @@ test('an Antigravity app transcript continues in a new Antigravity chat that rea
   const row = { ...history[0], historyId: 'agy', sourceKey: 'agy', agent: 'antigravity', filePath: transcript, workspaceId: null, cwd: '/repo' }
   const host = mockHost({ results: { 'project.list': { projects, truncated: false }, 'workspace.list': { workspaces, truncated: false }, 'workspace.open': { opened: true } } })
   const targets: NativeChatTarget[] = []
-  const renames: string[][] = []
-  const worker = await mountWorker({ default: orca => threadWorker(orca, async <T,>(args: string[]) => { if (args[0] === 'chat') renames.push(args); return { worktrees: [] } as T }, {
-    read: async () => ({ links: [], prefs: { fullHistory: true } }), set: async () => ({}), task: async () => ({}), watch: () => () => {}
-  }, async () => ({ sessions: [row] }), async target => { targets.push(target); return { sessionId: target.newSessionId || target.nativeId!, workspace: target.workspace } }) }, { host })
+  const renames: string[][] = [], launches: string[][] = []
+  const prefs: Record<string, string | boolean> = { fullHistory: true }
+  const cli = async <T,>(args: string[]) => {
+    if (args[0] === 'chat') renames.push(args)
+    if (args[1] === 'launch') { launches.push(args); return { outcome: { kind: 'structured', sessionId: 'agy-chat' } } as T }
+    return { worktrees: [] } as T
+  }
+  const worker = await mountWorker({ default: orca => threadWorker(orca, cli, {
+    read: async () => ({ links: [], prefs: { ...prefs } }), set: async (key: string, value: string | boolean) => { prefs[key] = value; return {} }, task: async () => ({}), watch: () => () => {}
+  }, async () => ({ sessions: [row] }), async target => { targets.push(target); return { sessionId: target.nativeId!, workspace: target.workspace } }) }, { host })
   try {
     const { groups } = await worker.request('threads.list')
     const [thread] = groups[0].threads
@@ -324,13 +337,13 @@ test('an Antigravity app transcript continues in a new Antigravity chat that rea
     assert.equal(thread.blocked, undefined)
     await worker.request('threads.open', { key: thread.key })
     await worker.request('threads.open', { key: thread.key })
-    // Each open also reselects the chat's tab after showing its workspace.
-    const creates = targets.filter(t => t.newSessionId)
-    assert.equal(creates.length, 2)
-    assert.equal(creates[0].agent, 'antigravity')
-    assert.equal(creates[0].workspace, 'p::/repo')
-    assert.equal(creates[0].newSessionId, creates[1].newSessionId, 'the same chat every time')
-    assert.match(creates[0].firstMessage!, /^Review the chat transcript at "\/Users\/x\/\.gemini\/antigravity\/brain\/1\//)
+    // The first open starts the chat; the second reopens that same chat.
+    assert.equal(launches.length, 1)
+    assert.equal(launches[0][3], 'antigravity')
+    assert.equal(launches[0][5], 'id:p::/repo')
+    assert.match(launches[0][9], /^Review the chat transcript at "\/Users\/x\/\.gemini\/antigravity\/brain\/1\//)
+    // Opening it shows its workspace and selects the chat again.
+    assert.deepEqual(targets.map(t => t.nativeId), ['agy-chat', 'agy-chat'])
     assert.equal(renames[0].at(-1), thread.title)
   } finally { await worker.deactivate() }
 })

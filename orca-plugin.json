@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "threadex",
   "name": "Threadex",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Organize agent threads by project, computer and worktree. Full history reads session previews on this computer and paired Orca servers.",
   "engines": { "orca": ">=1.4.278" },
   "execution": "trusted-worker",

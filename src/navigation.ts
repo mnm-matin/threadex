@@ -292,17 +292,17 @@ export function capBlocks<T>(blocks: T[], limit: number, expanded: boolean,
   return expanded ? { shown: blocks, hidden: 0, canShowLess: showLess && folded.hidden > 0 } : { ...folded, canShowLess: false }
 }
 
-/** The status a folded section or project shows for its threads, by Codex's priority: needs attention (or failed),
- *  waiting for input, working, then unread. Subthreads count too. */
+/** The status a folded section or project shows for its threads, by Codex's priority: needs input, then needs
+ *  approval (or failed), working, then unread. Subthreads count too. */
 export function aggregateStatus(rows: Row[], prefs: Prefs): 'attention' | 'waiting' | 'working' | 'unread' | null {
-  const ranks = ['attention', 'waiting', 'working', 'unread'] as const
+  const ranks = ['waiting', 'attention', 'working', 'unread'] as const
   let best: number = ranks.length
   const visit = (r: Row) => {
     const t = r.t
     if (!t.taskPhase) {
       if (['blocked', 'attention', 'failed', 'error'].includes(t.state) ||
-        (['done', 'completed'].includes(t.state) && t.outcome === 'failure')) best = 0
-      else if (t.state === 'waiting') best = Math.min(best, 1)
+        (['done', 'completed'].includes(t.state) && t.outcome === 'failure')) best = Math.min(best, 1)
+      else if (t.state === 'waiting') best = 0
       else if (t.state === 'working' || t.state === 'running') best = Math.min(best, 2)
     }
     if (best > 3 && isUnread(r.g, t, prefs)) best = 3

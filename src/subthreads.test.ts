@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, write
 import { execPath } from 'node:process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { setupSubthreads, subthreadLinks } from './subthreads'
+import { removeOwnLinks, setupSubthreads, subthreadLinks } from './subthreads'
 
 async function sandbox() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'threadex-')))
@@ -51,4 +51,21 @@ test('upgrades direct links into the Threadex package store and leaves foreign l
   await setup(false)
   assert.equal(await readlink(agents.path), foreign)
   assert.equal(await exists(claude.path), true)
+})
+
+test('deactivate removes only the links into this copy, and the next setup restores them', async () => {
+  const { store, links, setup } = await sandbox()
+  const [command, agents, claude] = links
+  await setup(true)
+  // Another copy of the plugin already owns one link, as during an update.
+  await rm(claude.path)
+  const newer = join(store, 'local.threadex', 'c'.repeat(64), 'companion', 'threadex')
+  await symlink(newer, claude.path)
+  removeOwnLinks(links)
+  assert.equal(await exists(command.path), false)
+  assert.equal(await exists(agents.path), false)
+  assert.equal(await readlink(claude.path), newer)
+  await setup(true)
+  assert.equal(await readlink(command.path), command.target)
+  assert.equal(await readlink(agents.path), agents.target)
 })

@@ -9,10 +9,10 @@ import type { ActiveThread } from './protocol'
 import { catalogPages, type Page } from './pages'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { copyText, runOrca } from './cli'
-import { ACTIVE_CHAT_STATES, adoptedSession, antigravityReferencePrompt, dismissArchivedChat, openNativeChat, Refused } from './open-chat'
+import { ACTIVE_CHAT_STATES, antigravityReferencePrompt, dismissArchivedChat, launchChat, openNativeChat, Refused } from './open-chat'
 import { launchMenu } from './launch-menu'
 import { AGENT_ORDER, CHAT_ADOPTERS } from './agent-marks'
-import { setupSubthreads } from './subthreads'
+import { removeOwnLinks, setupSubthreads } from './subthreads'
 import { addSchedule, groupThreads, reference, type Group, type History, type LiveWorkspace, type Snapshot, type Thread } from './model'
 
 type Inventory = { worktrees: LiveWorkspace[]; truncated?: boolean }
@@ -20,7 +20,7 @@ type Installed = { agents: { id: string; name: string; default?: boolean }[] }
 
 export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store: Pick<typeof library, 'read' | 'set' | 'task' | 'watch'> & Partial<Pick<typeof library, 'nest' | 'unnest'>> = library, historySource = readCatalog, direct = openNativeChat, subthreads = setupSubthreads, activeSource = readActiveTab,
   workerSource: () => ReadonlyMap<string, string | null> = historySource === readCatalog ? orchestrationWorkers : () => new Map(),
-  dismiss: typeof dismissArchivedChat | undefined = historySource === readCatalog ? dismissArchivedChat : undefined) {
+  dismiss: typeof dismissArchivedChat | undefined = historySource === readCatalog ? dismissArchivedChat : undefined, launch = launchChat) {
   let snapshot: Snapshot = { groups: [], notices: [] }
   let loading: Promise<Page> | undefined
   let acting = false
@@ -216,18 +216,41 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store: Pick<typ
     return { notice: '', sessionId: chat?.sessionId }
   }
 
+  // Launches Orca could not confirm, by workspace and agent: the next try replays the same launch instead of starting another.
+  const lostLaunches = new Map<string, string>()
+  /** Starts a new chat with `orca agent launch` and shows it. */
+  async function startChat(agent: string, workspace: string, prompt?: string) {
+    const key = workspace + '\n' + agent + '\n' + (prompt || '')
+    const chat = await launch(cli, { agent, workspace, prompt, focus: true, retry: lostLaunches.get(key) })
+    if (chat.operation) {
+      lostLaunches.set(key, chat.operation)
+      throw new Error('Orca could not confirm that the chat started. Try again to finish it; Orca will not start a second one.')
+    }
+    lostLaunches.delete(key)
+    await orca.host.call('workspace.open', { workspaceId: chat.workspace }).catch(() => undefined)
+    if (cached) cached.at = 0
+    if (!chat.sessionId) throw new Error('Orca started this agent in a terminal, because it could not open it as a chat here.')
+    return chat
+  }
+
   /**
    * An Antigravity app transcript continues in a new Antigravity chat whose first message points it at the transcript.
-   * The chat's ID comes from the transcript's, so opening the row again reopens that same chat.
+   * Threadex remembers that chat, so opening the row again reopens it.
    */
   async function continueInChat(thread: Thread, group: Group) {
     const path = cached?.catalog.sessions.find(h => h.historyId === thread.historyId && h.hostId === group.host)?.filePath
     if (!path) return { notice: 'Orca has no saved transcript for this conversation.' }
     const workspace = await workspaceFor(thread, group)
-    const chat = await openIn({ agent: 'antigravity', workspace, newSessionId: adoptedSession('antigravity-continue:' + thread.historyId),
-      firstMessage: antigravityReferencePrompt(path) })
-    if (chat?.sessionId) await cli(['chat', 'rename', '--session', chat.sessionId, '--name', thread.title]).catch(() => undefined)
-    return { notice: '', sessionId: chat?.sessionId }
+    const key = 'continued:' + thread.historyId
+    const earlier = (await store.read()).prefs[key]
+    if (typeof earlier === 'string' && earlier) {
+      const chat = await openIn({ agent: 'antigravity', workspace, nativeId: earlier }).catch(() => undefined)
+      if (chat) return { notice: '', sessionId: chat.sessionId }
+    }
+    const chat = await startChat('antigravity', workspace, antigravityReferencePrompt(path))
+    await store.set(key, chat.sessionId!)
+    await cli(['chat', 'rename', '--session', chat.sessionId!, '--name', thread.title]).catch(() => undefined)
+    return { notice: '', sessionId: chat.sessionId }
   }
 
   // One action at a time: Orca selects a single tab, and two opens would race for it.
@@ -264,15 +287,16 @@ export function threadWorker(orca: OrcaWorkerApi, cli = runOrca, store: Pick<typ
     return { target, agents: launchMenu(agents, picker, AGENT_ORDER) }
   }
   orca.panels.handle('threads.agents', async ({ key, workspace }) => ({ agents: (await newChatTarget(key, workspace)).agents }))
-  orca.panels.handle('threads.new', ({ key, sessionId, workspace, agent }) => noticed(async () => {
+  orca.panels.handle('threads.new', ({ key, workspace, agent }) => act(async () => {
     const { target, agents } = await newChatTarget(key, workspace)
     const chosen = agents.find(a => agent ? a.id === agent : a.default)
     if (!chosen) throw new Error(agent ? `${agent} is not installed for this workspace.` : 'Choose a default agent in Orca first.')
     if (chosen.surface === 'terminal') {
       await orca.host.call('agent.launch', { workspaceId: target, agent: chosen.id })
       await orca.host.call('workspace.open', { workspaceId: target })
-    } else await openIn({agent: chosen.id, workspace: target, newSessionId: sessionId})
-    return ''
+      return { notice: '' }
+    }
+    return { notice: '', sessionId: (await startChat(chosen.id, target)).sessionId }
   }))
   orca.panels.handle('threads.search', async ({ query, cursor }) => {
     if (!orca.grantedCapabilities.includes('history:read') || snapshot.prefs?.fullHistory !== true) return { keys: [] }
@@ -480,4 +504,9 @@ export default function activate(orca: OrcaWorkerApi) {
   const list = threadWorker(orca), relay = startRelay(orca)
   stop = () => { list(); relay() }
 }
-export function deactivate() { stop?.() }
+/** Orca runs this on quit, reload, update, disable and uninstall alike. The links come back on the next activation
+ * while the setting is on, so an uninstalled Threadex leaves none behind. */
+export function deactivate() {
+  stop?.()
+  removeOwnLinks()
+}

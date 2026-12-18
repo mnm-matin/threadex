@@ -18,7 +18,8 @@ commands:
   start ID   Start a suggested task
   dismiss ID Dismiss a suggested task
   brief ID   Print a suggested task's brief
-  nest ID    Move an existing chat under this chat (or --parent), as a subthread that reports here
+  nest ID    Move an existing chat under this chat (or --parent), as a subthread that reports here.
+             A terminal agent can be nested too; it is listed there but does not report.
   unnest ID  Make a nested chat a thread of its own again
   archive ID [--stop]  Archive a chat in Threadex (--stop stops a working chat first; unarchive ID restores it)
   send ID    Send a message to another session (queued while it is busy)
@@ -30,7 +31,7 @@ options for new and suggest:
   --title TITLE   (required)
   --agent AGENT   Orca chat agent for this subthread (default: parent's agent)
   --model MODEL   Exact model ID for the child agent
-  --prompt PROMPT The task: files or area, what done looks like (required for suggest)
+  --prompt PROMPT The task: files or area, what done looks like (required for suggest; - reads it from stdin)
   --background BACKGROUND
                   What the subthread needs from this conversation, a few sentences
   --parent PARENT Orca native session ID (default: this chat)
@@ -69,7 +70,9 @@ async function main(args: string[]) {
     const text = { type: 'string' } as const
     const parsed = parse({ title: text, agent: text, model: text, prompt: text, background: text, parent: text, folder: text })
     if (!parsed) return undefined
-    const { title, agent, model, prompt, background, parent, folder } = parsed.values
+    const { title, agent, model, background, parent, folder } = parsed.values
+    // `--prompt -` reads the task from stdin, so a quoted heredoc keeps backticks and $ out of the shell's hands.
+    const prompt = parsed.values.prompt === '-' ? readFileSync(0, 'utf8').trim() : parsed.values.prompt
     if (title === undefined) throw new UsageError('the following arguments are required: --title')
     if (cmd === 'suggest' && prompt === undefined) throw new UsageError('the following arguments are required: --prompt')
     return withLibrary(db => newChild(db, { cmd, title, agent, model, prompt, background, parent, folder }))

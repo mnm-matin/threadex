@@ -22,6 +22,8 @@ export interface LiveWorkspace {
 export interface ChatRef {
   ref: string; title: string; workspace: string; host: string; agent: string; native: boolean
   nativeId?: string; session?: string
+  /** A terminal agent's Orca session ID, kept so `threadex unnest` can find a terminal nested from the command line. */
+  terminalSession?: string
 }
 export interface History { sessionId: string; workspaceId: string | null; hostId: string; agent: string; title: string; updatedAt: number
   cwd?: string | null; cwdAliases?: string[]; startCwd?: string; nativeId?: string | null; historyId?: string; sourceKey?: string; filePath?: string; codexHome?: string | null; schedule?: Schedule
@@ -342,7 +344,9 @@ export function groupThreads(projects: Project[], workspaces: Workspace[], live:
     if (rows.has(id)) continue
     const folder = h.startCwd || h.cwd || byId.get(key(host, wid))?.path
     // As Sessions & History decides (ai-vault-session-resume-in-chat.ts); a chat Orca already holds reopens instead.
-    const blocked = host === 'local' && (chatAdopters && !Object.hasOwn(chatAdopters, h.agent) ? `Orca can’t open ${h.agent} history in Chat.`
+    // Orca adopts Grok only from its legacy sessions store (`isGrokLegacySummaryPath`).
+    const unadoptable = chatAdopters && !Object.hasOwn(chatAdopters, h.agent) || h.agent === 'grok' && !/[\\/]summary\.json$/.test(h.filePath || '')
+    const blocked = host === 'local' && (unadoptable ? `Orca can’t open ${h.agent} history in Chat.`
       : nativeId ? ''
       : h.empty ? 'This conversation has no messages yet, so Orca can’t resume it in Chat.'
       : !wid && (group.scratch || !folder) ? 'This conversation was recorded outside a project folder, so Orca can’t resume it in Chat.' : '')

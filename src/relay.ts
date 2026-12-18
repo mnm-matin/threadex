@@ -1,10 +1,10 @@
 // Subthreads that talk to each other the way Claude Desktop's side sessions do: the brief's framing, the
 // cross-session message envelope, and the "finished a turn" note a parent gets when a subthread ends a turn.
 // The `threadex` command loads this file directly, so it uses only erasable TypeScript syntax.
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { label } from './open-chat'
-import { canonical, operationFor, transaction, type Rpc } from './runtime'
+import { operationFor, transaction, type Rpc } from './runtime'
 export { operationFor } from './runtime'
 
 /** The Orca runtime and CLI, which tests replace. */
@@ -27,6 +27,10 @@ export function relaySchema(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS idle_watches (requester TEXT NOT NULL, target TEXT NOT NULL, created INTEGER NOT NULL,
       PRIMARY KEY (requester, target));
     CREATE TABLE IF NOT EXISTS relay_wakes (recipient TEXT PRIMARY KEY, count INTEGER NOT NULL);`)
+  // The request ID of a send Orca could not confirm, which the next pass replays.
+  if (!(db.prepare('PRAGMA table_info(relay_outbox)').all() as { name: string }[]).some(c => c.name === 'request')) {
+    db.exec('ALTER TABLE relay_outbox ADD COLUMN request TEXT')
+  }
 }
 
 // ─── Desktop's formats ──────────────────────────────────────────────────────────────────────────────────
@@ -180,16 +184,30 @@ export async function turnText(rpc: Rpc, session: Session, turn: Turn) {
   return { opener: opener ?? '', reply: said, recap: typeof recap === 'string' ? recap.trim() : '' }
 }
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+/** A send Orca may have taken but could not confirm. Replaying `request` never posts it twice. */
+export class LostSend extends Error {
+  request: string
+  constructor(request: string) {
+    super('Orca could not confirm the message was delivered. Threadex retries it without sending it twice.')
+    this.request = request
+  }
+}
 
-/** Posts a user message into a native chat. A busy chat holds it and runs it when its turn ends. */
-export async function postMessage(rpc: Rpc, session: Session, message: string, operation: string) {
-  const fields = { body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: message }] }, delivery: 'queue-if-active' }
-  const envelope = { sessionId: session.id, clientOperationId: operation, expectedRuntimeFence: session.fence ?? 1,
-    payloadFingerprint: sha256(canonical({ method: 'agentSession.send', sessionId: session.id, fields })) }
-  const result = await rpc('agentSession.send', { envelope, ...fields })
-  if (result?.ok !== true) throw new Error(result?.refusal?.message || result?.refusal?.code || 'Orca refused the message.')
-  return result.value?.queued ? 'queued' as const : 'delivered' as const
+const UNCONFIRMED = new Set(['runtime_timeout', 'runtime_unavailable', 'operation_unknown'])
+
+/** Posts a user message into a native chat with `orca agent send`. A busy chat holds it and runs it when its turn ends.
+ * `retry` replays an earlier send that Orca could not confirm; it never sends twice. */
+export async function postMessage(orca: Orca, session: string, message: string, retry?: string) {
+  try {
+    const result = await orca.cli<{ receipt?: { delivery?: string } }>(['agent', 'send', '--id', 'orca_session_id:' + session, '--text', message,
+      ...(retry ? ['--retry-request', retry] : [])])
+    return result?.receipt?.delivery === 'admitted_queued' ? 'queued' as const : 'delivered' as const
+  } catch (error) {
+    const { code, data } = error as { code?: string; data?: { orchestrationRequestId?: unknown } }
+    const request = retry || data?.orchestrationRequestId
+    if (code && UNCONFIRMED.has(code) && typeof request === 'string') throw new LostSend(request)
+    throw error
+  }
 }
 
 // ─── Links ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -218,7 +236,7 @@ export function family(links: LinkRow[], self: string) {
 }
 
 interface Agent { orcaSessionId: string; state: string; title?: string; agent?: string; worktreeId?: string; updatedAt?: number; kind?: string }
-const agentList = async (orca: Orca): Promise<Agent[]> => (await orca.rpc('agent.list', {}))?.agents || []
+const agentList = async (orca: Orca): Promise<Agent[]> => (await orca.cli<{ agents?: Agent[] }>(['agent', 'list']))?.agents || []
 const shownState = (state?: string) => !state ? 'closed' : state === 'working' ? 'working' : state === 'done' ? 'idle' : 'waiting for input'
 
 /** `threadex list`: the linked sessions with their state, as Desktop's `list_sessions {"linked": true}`. */
@@ -241,7 +259,7 @@ export async function listLinked(db: DatabaseSync, self: string, orca: Orca) {
 // ─── threadex send ──────────────────────────────────────────────────────────────────────────────────────
 
 async function chatAt(id: string, orca: Orca): Promise<Peer> {
-  const shown = await orca.rpc('agent.show', { id }).catch(() => undefined)
+  const shown = await orca.cli<{ places?: any[] }>(['agent', 'show', 'orca_session_id:' + id]).catch(() => undefined)
   const chat = (shown?.places || []).find((p: any) => p.kind === 'chat')
   if (!chat) throw new Error(`Session ${id} is not an open Orca chat.`)
   return { id, title: chat.title || label(chat.agent) || id, agent: chat.agent }
@@ -256,14 +274,19 @@ export async function sendPeer(db: DatabaseSync, request: SendRequest, orca: Orc
   if (from === to) throw new Error('Choose another session; this is the session you are in.')
   const message = (request.message || '').trim()
   if (!message && !request.notifyWhenIdle) throw new Error('Give a --message, or --notify-when-idle.')
-  if (Buffer.byteLength(message) > 200 * 1024) throw new Error('This message exceeds Orca’s message size limit.')
+  // The message goes to `orca agent send` as one argument, and Linux caps a single argument at 128 KiB.
+  if (Buffer.byteLength(message) > 100 * 1024) throw new Error('This message is too long; keep it under 100 KB.')
   const [sender, target] = await Promise.all([chatAt(from, orca), chatAt(to, orca)])
   let session = await readSession(orca.rpc, to)
   const result: Record<string, unknown> = { success: true, sessionId: to }
   const parts: string[] = []
   if (message) {
-    const messageId = randomUUID(), operation = operationFor(messageId, now())
-    const delivery = await postMessage(orca.rpc, session, peerMessage(sender, target, message), operation)
+    const messageId = randomUUID(), text = peerMessage(sender, target, message)
+    const delivery = await postMessage(orca, to, text).catch(error => {
+      if (!(error instanceof LostSend)) throw error
+      db.prepare('INSERT INTO relay_outbox (operation, recipient, text, created, request) VALUES (?, ?, ?, ?, ?)').run(operationFor(messageId, now()), to, text, now(), error.request)
+      throw error
+    })
     Object.assign(result, { delivery, messageId })
     parts.push(delivery === 'queued'
       ? `Message queued for session ${to} ("${target.title}"): that session is holding it (a turn is in progress there) and runs it when that clears. Don't wait on it. (delivery: queued; message_id: ${messageId})`
@@ -337,7 +360,9 @@ async function collectReports(db: DatabaseSync, orca: Orca, links: LinkRow[], ag
     const ended = row.turn && from < 0 ? finished.slice(-1) : finished
     let cursor = row.turn
     for (const turn of ended) {
-      const { opener, report } = await readReport(db, orca, s, turn)
+      // Context compaction ends a turn of its own, with nothing to report.
+      const compaction = turn.id.startsWith('compact:')
+      const { opener, report } = compaction ? { opener: '', report: '' } : await readReport(db, orca, s, turn)
       // A provider can reopen a child after background work without a new user message.
       const background = opener.trimStart().startsWith('<task-notification>') ||
         (!opener && turn.userItemId === turn.item)
@@ -347,7 +372,7 @@ async function collectReports(db: DatabaseSync, orca: Orca, links: LinkRow[], ag
         // A prompt hook and the worker can finish reading the same history out of order.
         const advanced = db.prepare('UPDATE relay_turns SET turn=?, reported=1, report=? WHERE session=? AND turn=?')
           .run(turn.id, reportQuote(report).quote, link.child, cursor)
-        if (!advanced.changes) return
+        if (!advanced.changes || compaction) return
         db.prepare('INSERT OR IGNORE INTO relay_notes VALUES (?, ?, ?, ?, ?, ?, NULL)').run(`turn:${link.child}:${turn.id}`, link.parent, link.child, note, wake ? 1 : 0, now())
       })
       cursor = turn.id
@@ -364,7 +389,7 @@ export async function sweep(db: DatabaseSync, orca: Orca, now = Date.now) {
   const links = linkRows(db)
   const watches = db.prepare('SELECT requester, target, created FROM idle_watches').all() as { requester: string; target: string; created: number }[]
   const waiting = () => (db.prepare('SELECT DISTINCT recipient FROM relay_notes WHERE outbox IS NULL').all() as { recipient: string }[]).map(r => r.recipient)
-  const unsent = db.prepare('SELECT * FROM relay_outbox WHERE sent IS NULL').all() as { operation: string; recipient: string; text: string; created: number }[]
+  const unsent = db.prepare('SELECT * FROM relay_outbox WHERE sent IS NULL').all() as { operation: string; recipient: string; text: string; created: number; request: string | null }[]
   if (!links.length && !watches.length && !waiting().length && !unsent.length) return
 
   const sessions = new Map<string, Promise<Session | undefined>>()
@@ -374,16 +399,14 @@ export async function sweep(db: DatabaseSync, orca: Orca, now = Date.now) {
   }
   const agents = new Map((await agentList(orca)).map(a => [a.orcaSessionId, a]))
 
-  // A reply lost after Orca took it: resend the same operation, which Orca replays instead of posting twice.
+  // A message not yet sent, or sent without Orca confirming it: a lost one is replayed by its request ID, which never posts
+  // twice; a replay Orca refuses was never taken, so it is sent again.
   for (const o of unsent) {
     if (o.created < now() - 82800000) {
       db.prepare('UPDATE relay_outbox SET sent=-1 WHERE operation=?').run(o.operation)
       continue
     }
-    const s = await read(o.recipient)
-    if (s && await postMessage(orca.rpc, s, o.text, o.operation).then(() => true, () => false)) {
-      db.prepare('UPDATE relay_outbox SET sent=? WHERE operation=?').run(now(), o.operation)
-    }
+    await deliver(db, orca, o.operation, o.recipient, o.text, o.request ?? undefined, now)
   }
 
   await collectReports(db, orca, links, agents, read, now)
@@ -459,7 +482,10 @@ export async function promptContext(db: DatabaseSync, orca: Orca, sessionId: str
 async function wake(db: DatabaseSync, orca: Orca, recipient: string, links: LinkRow[], agents: Map<string, Agent>,
   read: (id: string) => Promise<Session | undefined>, now: () => number) {
   const started = links.filter(l => l.parent === recipient)
-  if (started.some(l => agents.get(l.child)?.state === 'working')) return
+  // Orca lists a chat as working while a background task of its own runs, after its turn has ended; its history knows.
+  const busy = new Set<string>()
+  for (const l of started) if (agents.get(l.child)?.state === 'working' && ((await read(l.child))?.working ?? true)) busy.add(l.child)
+  if (busy.size) return
   const s = await read(recipient)
   if (!s || s.working) return
   const wakes = (db.prepare('SELECT count FROM relay_wakes WHERE recipient=?').get(recipient) as { count: number } | undefined)?.count ?? 0
@@ -470,7 +496,8 @@ async function wake(db: DatabaseSync, orca: Orca, recipient: string, links: Link
   }
   const { top, members, parentOf } = family(links, recipient)
   const names = new Map(members.map(m => [m.id, agents.get(m.id)?.title || m.link?.title || m.id]))
-  const linked = linkedNote(members.map(m => ({ id: m.id, title: names.get(m.id)!, state: shownState(agents.get(m.id)?.state),
+  const stateOf = (id: string) => { const state = agents.get(id)?.state; return state === 'working' && started.some(l => l.child === id) ? 'done' : state }
+  const linked = linkedNote(members.map(m => ({ id: m.id, title: names.get(m.id)!, state: shownState(stateOf(m.id)),
     top: m.id === top, startedBy: parentOf.get(m.id)?.parent })), recipient, names)
   const operation = operationFor(undefined, now())
   const message = transaction(db, () => {
@@ -479,16 +506,21 @@ async function wake(db: DatabaseSync, orca: Orca, recipient: string, links: Link
     const latest = new Map(notes.filter(n => !n.wake).map(n => [n.source, n.id]))
     const kept = notes.filter(n => n.wake || latest.get(n.source) === n.id)
     const message = wakeMessage(kept.map(n => n.text), linked)
-    db.prepare('INSERT INTO relay_outbox VALUES (?, ?, ?, ?, NULL)').run(operation, recipient, message, now())
+    db.prepare('INSERT INTO relay_outbox (operation, recipient, text, created) VALUES (?, ?, ?, ?)').run(operation, recipient, message, now())
     claimNotes(db, notes, operation)
     db.prepare('INSERT INTO relay_wakes VALUES (?, 1) ON CONFLICT(recipient) DO UPDATE SET count=count+1').run(recipient)
     return message
   })
   if (!message) return
+  await deliver(db, orca, operation, recipient, message, undefined, now)
+}
+
+/** Sends one outbox message and records the outcome; the next pass retries a failure. */
+async function deliver(db: DatabaseSync, orca: Orca, operation: string, recipient: string, text: string, request: string | undefined, now: () => number) {
   try {
-    await postMessage(orca.rpc, s, message, operation)
+    await postMessage(orca, recipient, text, request)
     db.prepare('UPDATE relay_outbox SET sent=? WHERE operation=?').run(now(), operation)
-  } catch {
-    // The next pass resends the same operation.
+  } catch (error) {
+    db.prepare('UPDATE relay_outbox SET request=? WHERE operation=?').run(error instanceof LostSend ? error.request : null, operation)
   }
 }

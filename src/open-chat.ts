@@ -139,31 +139,38 @@ async function supportedFields(agent: string, worktree: string, resume: object, 
 }
 
 export interface NativeChatTarget {
-  agent: string; workspace: string; nativeId?: string; newSessionId?: string; session?: string; historyId?: string
+  agent: string; workspace: string; nativeId?: string; session?: string; historyId?: string
   filePath?: string; codexHome?: string | null
-  /** With `newSessionId`: the new chat's first message. */
-  firstMessage?: string
 }
 
-/** Opens the chat and resolves with its native session ID and the workspace that holds it. */
+export type Cli = <T = any>(args: string[]) => Promise<T>
+
+export interface LaunchedChat { sessionId?: string; workspace: string; operation?: string }
+
+/**
+ * Starts a new native chat with `orca agent launch --surface chat`. `retry` replays a launch whose reply was lost, with the
+ * operation ID Orca gave in its error; a launch Orca could not confirm resolves with that ID and no session.
+ * Without a session, Orca fell back to a terminal.
+ */
+export async function launchChat(cli: Cli, target: { agent: string; workspace: string; prompt?: string; model?: string; focus?: boolean; retry?: string }): Promise<LaunchedChat> {
+  const args = ['agent', 'launch', '--agent', target.agent, '--worktree', selector(target.workspace), '--surface', 'chat',
+    ...(target.prompt ? ['--prompt', target.prompt] : []), ...(target.model ? ['--model', target.model] : []),
+    ...(target.focus ? ['--focus'] : []), ...(target.retry ? ['--retry-launch', target.retry] : [])]
+  try {
+    const result = await cli<{ outcome: { kind: string; sessionId?: string } }>(args)
+    return { workspace: plain(target.workspace), ...(result.outcome?.kind === 'structured' ? { sessionId: result.outcome.sessionId } : {}) }
+  } catch (error) {
+    const operation = (error as { code?: string; data?: { operationId?: unknown } }).data?.operationId
+    if ((error as { code?: string }).code === 'agent_session_operation_unknown' && typeof operation === 'string') {
+      return { workspace: plain(target.workspace), operation }
+    }
+    throw error
+  }
+}
+
+/** Opens a chat Orca already has, or resumes a saved conversation as one, and resolves with its native session ID and workspace. */
 export async function openNativeChat(item: NativeChatTarget, rpc: Rpc = call, newOperation = operationId): Promise<OpenedChat> {
   const create = (session: string, fields: Fields) => createChat(session, fields, rpc, undefined, newOperation)
-  if (item.newSessionId !== undefined) {
-    const session = item.newSessionId.toLowerCase()
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(session)) throw new Error('badly formed hexadecimal UUID string')
-    const shown = await reveal(session, rpc, true)
-    if (shown) return shown
-    const { workspace } = item
-    const fields: Fields = { worktree: selector(workspace), agent: item.agent }
-    const support = await rpc('agentSession.createSupport', fields)
-    if (!support.supported) {
-      throw new Error(support.reason ? unavailable(support.reason, item.agent) : `Orca cannot create a native ${item.agent} chat in this workspace.`)
-    }
-    if (item.firstMessage) fields.firstMessage = { clientMessageId: session, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: item.firstMessage }] } }
-    await create(session, fields)
-    await activate(session, workspace, rpc)
-    return { sessionId: session, workspace: plain(workspace) }
-  }
   const { agent, session: source, nativeId: native } = item
   if (native) {
     const shown = await reveal(native, rpc, !!source)

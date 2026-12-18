@@ -49,7 +49,7 @@ An independent plugin, not made by OpenAI, Anthropic or the Orca team. MIT licen
 - Orca keeps one native chat per conversation and cannot move a chat between workspaces.
 - Orca can't resume conversations from the Antigravity app (not its CLI) in Chat. Opening one in Threadex starts a new Antigravity chat whose first message points it at the old transcript; opening it again returns to that chat.
 - Claude sessions spawned from another session in Claude Desktop are nested under it, using Desktop's own records.
-- Some features use Orca runtime methods that are not a published interface (see below), so an Orca update can break them until Threadex catches up.
+- Some features use Orca runtime methods that are not a published interface (see below), so an Orca update can break them until Threadex catches up. New chats, subthreads and messages between chats use Orca's public CLI (`orca agent launch`, `orca agent send`).
 
 ### Using the sidebar
 
@@ -101,11 +101,17 @@ A parent agent can start a subthread with a brief, or suggest one for you to sta
 - `~/.local/bin/threadex`, the command agents run
 - `~/.agents/skills/threadex` (Codex) and `~/.claude/skills/threadex` (Claude Code), the skill that tells agents how to use it
 
-Threadex records the links it creates in its own database. Turning the option off removes those links. You can also supply your own link to the command or skill.
+Turning the option off removes those links. So does disabling or uninstalling Threadex: Orca stops its worker on quit, reload, update, disable and uninstall alike, so Threadex removes its links each time and puts them back when it next starts while the option is on. It removes only links that point into its own plugin folder, so your own link to the command or skill stays. If Orca could not stop the worker cleanly, remove them by hand:
+
+```sh
+rm ~/.local/bin/threadex ~/.agents/skills/threadex ~/.claude/skills/threadex
+```
+
+Threadex's own data stays in its folder (see below); delete that folder too to remove everything.
 
 Then ask the parent agent to “start a subthread to review the tests”, or to “suggest a subthread”. A suggestion appears under the parent: click its title to read the brief, **Start** to launch it, or **×** to dismiss it. If Orca refuses a launch, **×** beside **Retry start** removes the task; a chat Orca did create stays under its parent.
 
-`threadex new --folder ~/other-project` starts the subthread in the Orca project holding that folder. It is listed there, not nested, and still reports to its parent. `threadex nest SESSION_ID` moves an existing chat in the same workspace under this chat (`--parent ID` for another), so it nests there and reports its later turns there; `threadex unnest SESSION_ID` makes it a thread of its own again. `threadex archive SESSION_ID` archives a chat as the sidebar does (`unarchive` restores it). `threadex new` and `suggest` accept `--agent` and `--model` for a particular reviewer, for example `threadex new --title "Review the sidebar" --agent claude --prompt "Check the sidebar against its requirements."`. Parent and subthread share the folder, not the conversation.
+`threadex new --folder ~/other-project` starts the subthread in the Orca project holding that folder. It is listed there, not nested, and still reports to its parent. `threadex nest SESSION_ID` moves an existing chat in the same workspace under this chat (`--parent ID` for another), so it nests there and reports its later turns there (a terminal agent nests but does not report); `threadex unnest SESSION_ID` makes it a thread of its own again. `threadex archive SESSION_ID` archives a chat as the sidebar does (`unarchive` restores it). `threadex new` and `suggest` accept `--agent` and `--model` for a particular reviewer, for example `threadex new --title "Review the sidebar" --agent claude --prompt "Check the sidebar against its requirements."`. Parent and subthread share the folder, not the conversation.
 
 Parent and subthread then talk the way Claude Desktop’s side sessions do, in Desktop’s own wording:
 
@@ -126,7 +132,7 @@ Threadex runs as a trusted worker with your user account’s access. With full h
 
 Through Orca’s plugin API it reads your projects, workspaces and agent status, and shows workspaces.
 
-The worker uses Orca’s local runtime socket and the token in `orca-runtime.json` to list full session history and open tabs (including which tab each workspace shows, `activeTabId`, to mark the thread Orca is showing), to create, reveal and select native chats, and for subthreads: to read linked chats’ latest turns and post messages into them. With `history:read`, it receives session titles and message previews. It uses preview timestamps and author roles to order threads and identify empty chats. Preview bodies are discarded. Searching uses Orca’s local transcript index.
+New chats and subthreads start with `orca agent launch --surface chat`, and messages between chats go through `orca agent send`. Orca's public API has no way yet to show an existing chat, resume a saved conversation as a chat, or close a chat and clear its notification, so for those the worker uses Orca’s local runtime socket and the token in `orca-runtime.json`, as it does to read full session history, open tabs (including which tab each workspace shows, `activeTabId`, to mark the thread Orca is showing) and linked chats’ latest turns. Those calls are listed in `ORCA-SYNC.md` and go once Orca offers them publicly. With `history:read`, it receives session titles and message previews. It uses preview timestamps and author roles to order threads and identify empty chats. Preview bodies are discarded. Searching uses Orca’s local transcript index.
 
 With `automation:read`, Threadex checks which chats have a schedule or a past run. The public automation API omits chat IDs, so the worker uses Orca’s local runtime for that lookup. Replies can include automation prompts and run output previews. Threadex uses chat IDs and schedule state and discards the text. The local runtime methods can change between Orca versions.
 
@@ -144,7 +150,6 @@ It reads, and never modifies, these files that belong to other apps:
 It writes:
 
 - its own database of subthread links, message receipts, turn notes, pins and view preferences, at `~/Library/Application Support/Threadex/library.sqlite3` (`$XDG_CONFIG_HOME/Threadex` or `~/.config/Threadex` on Linux), shared with the `threadex` command;
-- `agent-marks-v1.json` beside that database, containing only locally recovered agent images,
 - with **Let agents start subthreads** on, the path of Orca’s executable in `runtime` beside that database, which the `threadex` command runs in Node mode;
 - in Orca: new chats, a chat’s title when you rename it, a folder project the first time you open a conversation recorded in an unregistered folder, and messages in linked chats: subthread reports and what agents send with `threadex send`.
 

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { adoptedSession, openNativeChat, uuid5 } from './open-chat'
+import { OrcaError } from './cli'
+import { adoptedSession, launchChat, openNativeChat, uuid5, type Cli } from './open-chat'
 import type { Rpc } from './runtime'
 
 const missing = { ok: false, refusal: { details: { reason: 'recordMissing' } } }
@@ -43,31 +44,24 @@ test('a saved transcript is adopted once and its tab is reused', async () => {
   assert.equal(saved.id, adoptedSession('record'))
 })
 
-test('the project button reuses an accepted native chat after selection fails', async () => {
-  const session = randomUUID()
-  const created: string[] = [], activations: string[] = []
-  const runtime: Rpc = async (method, params: any) => {
-    if (method === 'agentSession.reveal') return created.length ? { ok: true, sessionId: session, workspaceId: 'project' } : missing
-    if (method === 'agentSession.createSupport') {
-      assert.deepEqual(params, { worktree: 'id:project', agent: 'codex' })
-      return { supported: true }
-    }
-    if (method === 'agentSession.create') {
-      assert.equal(params.envelope.sessionId, session)
-      created.push(session)
-      return { ok: true }
-    }
-    assert.equal(method, 'session.tabs.activate')
-    activations.push(params.tabId)
-    if (activations.length === 1) throw new Error('lost activation response')
-    const tab = { type: 'agent-session', sessionId: session, id: 'agent-session:' + session }
-    return { activeTabId: tab.id, tabs: [tab] }
-  }
-  const row = { agent: 'codex', workspace: 'project', newSessionId: session.toUpperCase() }
-  await assert.rejects(openNativeChat(row, runtime, operation), /lost activation/)
-  assert.deepEqual(await openNativeChat(row, runtime, operation), { sessionId: session, workspace: 'project' })
-  assert.deepEqual(created, [session])
-  assert.deepEqual(activations, ['agent-session:' + session, 'agent-session:' + session])
+test('a new chat starts with orca agent launch, and a launch Orca could not confirm is replayed by its operation ID', async () => {
+  const calls: string[][] = []
+  const op = '1700000000000-' + 'b'.repeat(32)
+  let lose = true
+  const cli = (async (args: string[]) => {
+    calls.push(args)
+    if (lose) { lose = false; throw new OrcaError('Orca could not confirm the launch outcome.', 'agent_session_operation_unknown', { operationId: op }) }
+    return { outcome: { kind: 'structured', sessionId: 'new-chat' } }
+  }) as Cli
+  const target = { agent: 'codex', workspace: 'project', prompt: 'Hello', focus: true }
+  assert.deepEqual(await launchChat(cli, target), { workspace: 'project', operation: op })
+  assert.deepEqual(await launchChat(cli, { ...target, retry: op }), { workspace: 'project', sessionId: 'new-chat' })
+  assert.deepEqual(calls[0], ['agent', 'launch', '--agent', 'codex', '--worktree', 'id:project', '--surface', 'chat', '--prompt', 'Hello', '--focus'])
+  assert.deepEqual(calls[1], [...calls[0], '--retry-launch', op])
+  const terminal = (async () => ({ outcome: { kind: 'terminal', handle: 't' } })) as Cli
+  assert.deepEqual(await launchChat(terminal, { agent: 'codex', workspace: 'identity:abc' }), { workspace: 'identity:abc' })
+  const refused = (async () => { throw new OrcaError('No chat here.', 'agent_launch_refused') }) as Cli
+  await assert.rejects(launchChat(refused, target), /No chat here/)
 })
 
 test('a missing native record can resume its provider source', async () => {
@@ -160,8 +154,6 @@ test('refusals read as Orca explains them', async () => {
   const row = { agent: 'claude', session: 's', workspace: 'w', historyId: 'h' }
   for (const [refusal, words] of cases) await assert.rejects(openNativeChat(row, runtime(refusal), operation), words)
   await assert.rejects(openNativeChat(row, runtime({}, { supported: false, reason: 'workspace-access' }), operation), /permission to open this workspace folder/)
-  await assert.rejects(openNativeChat({ agent: 'codex', workspace: 'w', newSessionId: randomUUID() }, runtime({}, { supported: false, reason: 'chat-program' }), operation),
-    /cannot run a Codex chat/)
 })
 
 test('an adopted chat Orca leaves under its default label is reported unnamed', async () => {
